@@ -36,7 +36,7 @@ uv run --env-file .env python scripts/seed.py
 - `tests/test_postgres_hardening.py` is skipped unless `MEDSTOCK_POSTGRES_TEST_URL` is set to a localhost/127.0.0.1 database whose name starts with `phase11_`. It creates/drops temporary schemas and tests real PostgreSQL row-lock races; never point it at valuable data.
 - `tests/test_hardening.py` covers auth/security, leakage guards, fingerprint stability, and the OpenAPI contract. `test_frontend_path_literals_match_openapi_contract` scans path literals in `frontend/src/api/client.ts` and requires each to match a FastAPI route (and operationIds unique): update backend routes and the frontend client together, then rerun this test.
 - Frontend: `npm --prefix frontend test` (Vitest + Testing Library + jsdom; `src/test/setup.ts` mocks localStorage), `npm --prefix frontend run lint` (Oxlint), and `npm --prefix frontend run build` (`tsc -b && vite build`). Component tests often `vi.mock('../api/client')` with an explicit method list; add new `api` methods to those mocks when used.
-- There are no CI or pre-commit workflows; run these checks manually.
+- CI (.github/workflows/ci.yml) runs backend and frontend checks on pushes to main and phase/** and on pull requests. There are no pre-commit hooks, so run the checks locally before pushing.
 - Operational verification scripts: `scripts/evaluate_phase10.py [--output path]`, read-only `scripts/verify_phase9.py`, `scripts/data_quality_report.py`, `scripts/verify_kenya.py`. `scripts/live_e2e.py --base-url ...` needs `MEDSTOCK_E2E_ADMIN_PASSWORD`/`MEDSTOCK_E2E_OFFICER_PASSWORD` and mutates a disposable demo API. `scripts/verify_phase11.py` needs disposable `phase11_` databases and `MEDSTOCK_REPRO_COMPARE_URL`.
 
 ## Code style and conventions
