@@ -45,6 +45,14 @@ uv run --env-file .env python scripts/seed.py
 - TypeScript: two-space indentation, `camelCase` variables/functions, `PascalCase` component files (e.g. `DashboardPage.tsx`). Strict tsconfig enables `noUnusedLocals`/`noUnusedParameters`, `verbatimModuleSyntax`, and `erasableSyntaxOnly`; use `import type` for type-only imports.
 - Frontend auth uses a bearer JWT stored in `localStorage`; `frontend/src/api/client.ts` clears stored token/user and dispatches `auth-expired` on HTTP 401. Preserve this behavior and the existing `api` client pattern.
 
-## Commit and PR guidance
+## Phase Workflow
 
-No CONTRIBUTING file or formal commit convention exists; recent history uses concise imperative subjects, sometimes `feat:` prefixed. PRs should describe behavior changes, link issues, list verification commands, include migration notes for schema changes, and add screenshots for UI changes. Never commit `.env`, JWT keys, real operational data, or local database files; keep secrets out of logs and screenshots.
+- Work on one phase at a time, on a branch named `phase/NN-short-name`.
+- Change only what the phase asks for. Report other problems, do not fix them.
+- For a bug fix, write the test first and confirm it fails, then fix it.
+- A phase is done only when `pytest -q`, `ruff check .`, and in `frontend/`
+  `npm run lint`, `npm test` and `npm run build` all pass.
+- Record each phase in `docs/phases/phase-NN-short-name.md`: problem, change,
+  files, tests, verification results, known limitations.
+- Commit messages: short, imperative, one line.
+- Push the phase branch. Never merge into or push to `main`.

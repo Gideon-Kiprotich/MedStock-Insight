@@ -11,7 +11,7 @@ Product:
 MedStock Insight
 
 Academic project:
-A Machine Learning-Based Decision Support System for Medicine Demand Forecasting, Stockout Risk Assessment, and Inter-Facility Redistribution in the Kenyan Health-Supply-Chain Context.
+A Machine Learning-Based Decision Support System for Medicine Stockout Prediction and Inter-Facility Redistribution in the Kenyan Health-Supply-Chain Context.
 
 This is a university final-year software engineering project.
 
