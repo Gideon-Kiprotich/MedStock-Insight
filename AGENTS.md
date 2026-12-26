@@ -1,46 +1,58 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+MedStock Insight is an academic operational decision-support prototype (not clinical or production software): a FastAPI + SQLAlchemy/PostgreSQL backend and React 19 + TypeScript/Vite frontend. All API routes are under `/api/v1` except `/health` and `/docs`. Deeper domain/ML rules live in `.agents/skills/medstock-engineering/SKILL.md` and `docs/MEDSTOCK_INSIGHT_MASTER_DOCUMENTATION_FINAL.md`.
 
-MedStock Insight combines a FastAPI backend with a React/TypeScript frontend for inventory, forecasting, risk assessment, and redistribution.
+## Architecture and invariants
 
-- `app/api/routes/` contains endpoints; `app/services/` holds business logic; `app/models/` and `app/schemas/` define persistence and API contracts.
-- `app/core/` manages configuration/security; `app/db/` manages database sessions.
-- `alembic/versions/` contains migrations; `scripts/` contains database initialization and demo seeding.
-- `frontend/src/` contains `pages/`, reusable `components/`, authentication `context/`, API clients, and types. Assets live in `frontend/src/assets/` and `frontend/public/`.
-- Backend tests live in `tests/`; frontend tests live in `frontend/src/test/`.
+- `inventory_transactions` is the authoritative inventory ledger; `inventory_balances` is a maintained current-state representation. Consumption is derived from `CONSUMPTION` ledger transactions. Do not add a second authoritative source or mutate balances outside service/transactional pathways.
+- Pipeline stages are deliberately separate: forecast -> risk projection -> redistribution recommendation -> human approval -> transfer. Forecasts, risk, scenarios, and analytics never mutate inventory. Recommendations are deterministic/feasible (not "optimal") and never execute transfers automatically.
+- Transfer lifecycle is `APPROVED -> IN_TRANSIT -> COMPLETED`; dispatch writes source `TRANSFER_OUT`, completion writes destination `TRANSFER_IN`, and service code uses row locks/idempotency to prevent duplicate movements. Cancellation is rejected once in transit. Preserve these rules in `app/services/transfer.py`.
+- Keep business/calculation logic in `app/services/`; routes in `app/api/routes/` handle HTTP/auth orchestration. Persistence/contract changes require matching `app/models/`, `app/schemas/`, and a new Alembic revision. `alembic/env.py` reads `app.core.config.get_settings()`; `app/db/migrations.py` contains a PostgreSQL enum guard needed by immutable historical migrations. Do not edit applied revisions; `scripts/init_db.py` (`create_all`) is not a migration substitute.
+- Roles are `ADMINISTRATOR`, `SUPPLY_CHAIN_MANAGER`, `INVENTORY_OFFICER`; route-level `require_roles` in `app/api/deps.py` is authoritative. Facility-level read isolation is known-incomplete across list/dashboard/analytics/forecast/risk/audit/redistribution endpoints. Officers record ordinary movements only for their assigned facility and complete transfers only at their assigned destination; direct transaction entry rejects `TRANSFER_IN`/`TRANSFER_OUT`.
+- Facility/medicine reference rows come from KMHFR/KEML (`data/kenya_reference.json`); operational inventory, users, orders, transfers, and history are synthetic. Keep the demonstration framing and badges (CONFIRMED/DERIVED/PREDICTED/RECOMMENDED). `lead_time_days` is stored on policies but not yet used by the risk calculation.
 
-## Build, Test, and Development Commands
+## Environment and setup
 
-Run backend commands from this repository root using Python 3.11+ and an activated virtual environment:
+Use Python 3.11+ with `uv` and Node 24.15+/26+. Copy `.env.example` to private `.env`; PostgreSQL runs via Docker Compose at `127.0.0.1:15431`:
 
-- `pip install -e ".[dev]"` installs backend and development dependencies.
-- Copy `.env.example` to `.env` for initial configuration.
-- `docker compose up -d` starts PostgreSQL; `alembic upgrade head` applies migrations.
-- `python scripts/seed.py` populates simulated demo data.
-- `uvicorn app.main:app --reload` serves the API; OpenAPI documentation is at `/docs`.
-- `pytest -q` runs backend tests; `ruff check .` checks Python lint and import rules.
+```sh
+cp .env.example .env
+docker compose up -d postgres
+uv sync --extra dev
+uv run --env-file .env alembic upgrade head
+uv run --env-file .env python scripts/seed.py
+```
 
-From `frontend/`:
+- `scripts/seed.py` requires `MEDSTOCK_DEMO_PASSWORD` (>=12 chars) in the process environment, which is why `--env-file .env` matters for it; it is restricted to development/test/demonstration environments and accepts `--as-of YYYY-MM-DD`.
+- Seeding is idempotent: reruns preserve existing ledgers, users, and transfers, and the demo password is hashed only when creating a missing user. Changing `MEDSTOCK_DEMO_PASSWORD` and reseeding does not rotate existing passwords. Use a fresh disposable database for demo resets; never reset a working database or target live data.
+- Run backend: `uv run --env-file .env uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` (`GET /health`, `/docs`).
+- Run frontend: `npm --prefix frontend ci`, then `npm --prefix frontend run dev -- --host 127.0.0.1`. API base defaults to `http://127.0.0.1:8000/api/v1`; override with `VITE_API_BASE_URL` in `frontend/.env.local` (restart Vite). Browser origin must be listed in backend `CORS_ORIGINS`.
+- `JWT_SECRET_KEY` is optional only for local development/test/demonstration (ephemeral key otherwise) and is required outside them. Config rejects debug outside local/test/demo, wildcard CORS, and unsupported algorithms.
 
-- `npm ci` installs locked dependencies; `npm run dev` starts Vite.
-- `npm run build` type-checks TypeScript and produces a production build.
-- `npm test` runs Vitest; `npm run lint` runs Oxlint.
+## Tests and verification
 
-## Coding Style & Naming Conventions
+- Backend: `uv run --env-file .env pytest -q`; focused: `uv run pytest -q tests/test_risk.py` or add `::test_name`; lint: `uv run ruff check .`.
+- `tests/conftest.py` forces SQLite in-memory, `ENVIRONMENT=test`, `DEBUG=false`, and an ephemeral JWT key before app imports, so the default backend suite needs no Docker/PostgreSQL.
+- `tests/test_postgres_hardening.py` is skipped unless `MEDSTOCK_POSTGRES_TEST_URL` is set to a localhost/127.0.0.1 database whose name starts with `phase11_`. It creates/drops temporary schemas and tests real PostgreSQL row-lock races; never point it at valuable data.
+- `tests/test_hardening.py` covers auth/security, leakage guards, fingerprint stability, and the OpenAPI contract. `test_frontend_path_literals_match_openapi_contract` scans path literals in `frontend/src/api/client.ts` and requires each to match a FastAPI route (and operationIds unique): update backend routes and the frontend client together, then rerun this test.
+- Frontend: `npm --prefix frontend test` (Vitest + Testing Library + jsdom; `src/test/setup.ts` mocks localStorage), `npm --prefix frontend run lint` (Oxlint), and `npm --prefix frontend run build` (`tsc -b && vite build`). Component tests often `vi.mock('../api/client')` with an explicit method list; add new `api` methods to those mocks when used.
+- CI (.github/workflows/ci.yml) runs backend and frontend checks on pushes to main and phase/** and on pull requests. There are no pre-commit hooks, so run the checks locally before pushing.
+- Operational verification scripts: `scripts/evaluate_phase10.py [--output path]`, read-only `scripts/verify_phase9.py`, `scripts/data_quality_report.py`, `scripts/verify_kenya.py`. `scripts/live_e2e.py --base-url ...` needs `MEDSTOCK_E2E_ADMIN_PASSWORD`/`MEDSTOCK_E2E_OFFICER_PASSWORD` and mutates a disposable demo API. `scripts/verify_phase11.py` needs disposable `phase11_` databases and `MEDSTOCK_REPRO_COMPARE_URL`.
 
-Use four-space Python indentation, snake_case functions/modules, PascalCase classes, and type annotations. Ruff targets 100-character lines, with E501 disabled. Match existing TypeScript style: two-space indentation, camelCase variables/functions, and PascalCase component filenames such as `DashboardPage.tsx`.
+## Code style and conventions
 
-Keep calculations in services and routes focused on HTTP orchestration. Update schemas and Alembic migrations when contracts or persistence change. Keep recommendation approval separate from transfer execution.
+- Python: four-space indentation, `snake_case` functions/modules, `PascalCase` classes, type annotations. Ruff enables `E`, `F`, `W`, `I` with line length 100 (`E501` disabled); historical `alembic/versions/202609*.py` revisions ignore `I001` because applied migrations are immutable.
+- TypeScript: two-space indentation, `camelCase` variables/functions, `PascalCase` component files (e.g. `DashboardPage.tsx`). Strict tsconfig enables `noUnusedLocals`/`noUnusedParameters`, `verbatimModuleSyntax`, and `erasableSyntaxOnly`; use `import type` for type-only imports.
+- Frontend auth uses a bearer JWT stored in `localStorage`; `frontend/src/api/client.ts` clears stored token/user and dispatches `auth-expired` on HTTP 401. Preserve this behavior and the existing `api` client pattern.
 
-## Testing Guidelines
+## Phase Workflow
 
-Use pytest with `tests/test_*.py` and `test_*` functions. Frontend tests use Vitest, Testing Library, and jsdom in `*.test.tsx` files. No coverage threshold is configured. Add regression tests for changed behavior, including deterministic calculation boundaries and transfer state transitions. Run focused tests, such as `pytest -q tests/test_risk.py`, then the relevant suite.
-
-## Commit & Pull Request Guidelines
-
-History contains only `Initial Setup`; no established commit convention exists. Use concise imperative subjects and domain-scoped commits. PRs should describe behavior changes, link applicable issues, report verification, and include screenshots for UI changes plus migration notes when relevant.
-
-## Security & Configuration
-
-Keep secrets in ignored `.env` files. Replace default credentials before nonlocal use. Demo data is simulated; never commit operational data or local database files.
+- Work on one phase at a time, on a branch named `phase/NN-short-name`.
+- Change only what the phase asks for. Report other problems, do not fix them.
+- For a bug fix, write the test first and confirm it fails, then fix it.
+- A phase is done only when `pytest -q`, `ruff check .`, and in `frontend/`
+  `npm run lint`, `npm test` and `npm run build` all pass.
+- Record each phase in `docs/phases/phase-NN-short-name.md`: problem, change,
+  files, tests, verification results, known limitations.
+- Commit messages: short, imperative, one line.
+- Push the phase branch. Never merge into or push to `main`.
