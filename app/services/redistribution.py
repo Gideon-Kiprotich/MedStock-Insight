@@ -22,11 +22,13 @@ from app.models.core import (
     PurchaseOrderStatus,
     RedistributionRecommendation,
     RedistributionRecommendationStatus,
+    RedistributionTransfer,
+    RedistributionTransferStatus,
     RiskAssessment,
 )
 from app.services.audit import log_audit_event
 
-CALCULATION_VERSION = "redistribution-1.0"
+CALCULATION_VERSION = "redistribution-1.1"
 DEFAULT_EXPIRY_HOURS = 24
 
 
@@ -101,10 +103,13 @@ def calculate_stock_position(
     safety_stock: Decimal,
     forecast_demand: Decimal,
     incoming_stock: Decimal = Decimal("0"),
+    committed_in: Decimal = Decimal("0"),
+    committed_out: Decimal = Decimal("0"),
 ) -> FacilityStockPosition:
-    projected_end = current_inventory + incoming_stock - forecast_demand
-    available_surplus = max(projected_end - safety_stock, Decimal("0"))
-    calculated_shortage = max(safety_stock - projected_end, Decimal("0"))
+    base = current_inventory + incoming_stock - committed_out - forecast_demand
+    available_surplus = max(base - safety_stock, Decimal("0"))
+    calculated_shortage = max(safety_stock - (base + committed_in), Decimal("0"))
+    projected_end = base + committed_in
     return FacilityStockPosition(
         facility_id=UUID(int=0),
         medicine_id=UUID(int=0),
@@ -140,6 +145,80 @@ def _confirmed_incoming_stock(db: Session, facility_id: UUID, medicine_id: UUID,
     )
 
 
+def _open_commitments(db: Session, facility_id: UUID, medicine_id: UUID) -> tuple[Decimal, Decimal]:
+    now = datetime.now(timezone.utc)
+    active_transfer_exists = (
+        select(RedistributionTransfer.id)
+        .where(
+            RedistributionTransfer.recommendation_id == RedistributionRecommendation.id,
+            RedistributionTransfer.status.in_(
+                (
+                    RedistributionTransferStatus.APPROVED,
+                    RedistributionTransferStatus.IN_TRANSIT,
+                    RedistributionTransferStatus.COMPLETED,
+                )
+            ),
+        )
+        .exists()
+    )
+    open_recommendations = db.execute(
+        select(
+            RedistributionRecommendation.source_facility_id,
+            RedistributionRecommendation.destination_facility_id,
+            RedistributionRecommendation.recommended_quantity,
+        ).where(
+            RedistributionRecommendation.medicine_id == medicine_id,
+            RedistributionRecommendation.status.in_(
+                (
+                    RedistributionRecommendationStatus.PENDING_REVIEW,
+                    RedistributionRecommendationStatus.APPROVED,
+                )
+            ),
+            RedistributionRecommendation.expires_at > now,
+            (RedistributionRecommendation.source_facility_id == facility_id)
+            | (RedistributionRecommendation.destination_facility_id == facility_id),
+            ~active_transfer_exists,
+        )
+    ).all()
+    committed_in = Decimal("0")
+    committed_out = Decimal("0")
+    for source_id, destination_id, quantity in open_recommendations:
+        amount = Decimal(quantity)
+        if source_id == facility_id:
+            committed_out += amount
+        if destination_id == facility_id:
+            committed_in += amount
+
+    transfers = db.execute(
+        select(
+            RedistributionTransfer.source_facility_id,
+            RedistributionTransfer.destination_facility_id,
+            RedistributionTransfer.quantity,
+            RedistributionTransfer.status,
+        ).where(
+            RedistributionTransfer.medicine_id == medicine_id,
+            (RedistributionTransfer.source_facility_id == facility_id)
+            | (RedistributionTransfer.destination_facility_id == facility_id),
+            RedistributionTransfer.status.in_(
+                (
+                    RedistributionTransferStatus.APPROVED,
+                    RedistributionTransferStatus.IN_TRANSIT,
+                )
+            ),
+        )
+    ).all()
+    for source_id, destination_id, quantity, status in transfers:
+        amount = Decimal(quantity)
+        if status == RedistributionTransferStatus.APPROVED:
+            if source_id == facility_id:
+                committed_out += amount
+            if destination_id == facility_id:
+                committed_in += amount
+        elif status == RedistributionTransferStatus.IN_TRANSIT and destination_id == facility_id:
+            committed_in += amount
+    return committed_in, committed_out
+
+
 def _get_position(
     db: Session,
     facility_id: UUID,
@@ -162,7 +241,15 @@ def _get_position(
     forecast_demand = sum((Decimal(point.predicted_demand) for point in points), Decimal("0"))
     current = _current_inventory(db, facility_id, medicine_id)
     incoming = _confirmed_incoming_stock(db, facility_id, medicine_id, points[0].target_date, points[-1].target_date)
-    raw = calculate_stock_position(current, Decimal(policy.safety_stock), forecast_demand, incoming_stock=incoming)
+    committed_in, committed_out = _open_commitments(db, facility_id, medicine_id)
+    raw = calculate_stock_position(
+        current,
+        Decimal(policy.safety_stock),
+        forecast_demand,
+        incoming_stock=incoming,
+        committed_in=committed_in,
+        committed_out=committed_out,
+    )
     return FacilityStockPosition(
         facility_id=facility_id,
         medicine_id=medicine_id,
@@ -223,7 +310,11 @@ def generate_recommendation(
     source_facility_id: UUID | None = None,
     destination_forecast_run_id: UUID | None = None,
 ) -> RedistributionRecommendation:
-    medicine = db.scalar(select(Medicine).where(Medicine.id == medicine_id, Medicine.is_active.is_(True)))
+    medicine = db.scalar(
+        select(Medicine)
+        .where(Medicine.id == medicine_id, Medicine.is_active.is_(True))
+        .with_for_update(key_share=True)
+    )
     destination = db.scalar(
         select(Facility).where(Facility.id == destination_facility_id, Facility.is_active.is_(True))
     )
@@ -240,7 +331,10 @@ def generate_recommendation(
     destination_risk = _latest_risk_assessment(db, destination_facility_id, medicine_id)
 
     if destination_position.calculated_shortage <= 0:
-        raise HTTPException(status_code=422, detail="Destination has no calculated shortage for the planning horizon")
+        raise HTTPException(
+            status_code=422,
+            detail="Destination has no calculated shortage for the planning horizon after open recommendations and transfers",
+        )
 
     source_ids = [source_facility_id] if source_facility_id else [f.id for f in db.scalars(select(Facility).where(Facility.is_active.is_(True), Facility.transfer_eligible.is_(True))).all()]
     source_candidates: list[FacilityStockPosition] = []

@@ -1,7 +1,7 @@
 """Real PostgreSQL stale-session races; opt in with a disposable local test URL."""
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from secrets import token_urlsafe
 from threading import Barrier
@@ -116,3 +116,88 @@ def test_concurrent_creations_reserve_recommendation_once(pg):
     with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(RedistributionTransfer)) == 1
         assert db.scalar(select(func.count()).select_from(InventoryTransaction)) == 0
+
+
+def test_concurrent_generation_creates_one_recommendation(pg):
+    from fastapi import HTTPException
+
+    from app.models.core import (
+        FacilityMedicinePolicy,
+        ForecastModelCode,
+        ForecastPoint,
+        ForecastRun,
+        ForecastRunStatus,
+        InventoryBalance,
+        MLModelVersion,
+    )
+    from app.services.redistribution import generate_recommendation
+
+    engine, rec_id, actor_id = pg
+    with Session(engine) as db:
+        existing = db.get(RedistributionRecommendation, rec_id)
+        source_id = existing.source_facility_id
+        medicine_id = existing.medicine_id
+        destination = Facility(code='DST2', name='Second synthetic destination')
+        model = MLModelVersion(
+            code=ForecastModelCode.MOVING_AVERAGE_7D,
+            name='Moving Average',
+            algorithm='Moving Average',
+            version='1.0',
+        )
+        db.add_all([destination, model])
+        db.flush()
+        db.add_all([
+            FacilityMedicinePolicy(
+                facility_id=destination.id,
+                medicine_id=medicine_id,
+                safety_stock=10,
+                reorder_point=20,
+                lead_time_days=7,
+            ),
+            InventoryBalance(facility_id=destination.id, medicine_id=medicine_id, quantity_on_hand=0),
+        ])
+        start = date.today()
+        for facility_id in (source_id, destination.id):
+            run = ForecastRun(
+                facility_id=facility_id,
+                medicine_id=medicine_id,
+                model_version_id=model.id,
+                forecast_start_date=start,
+                horizon_days=14,
+                training_start_date=start - timedelta(days=30),
+                training_end_date=start - timedelta(days=1),
+                data_points_used=30,
+                status=ForecastRunStatus.COMPLETED,
+            )
+            db.add(run)
+            db.flush()
+            db.add_all(
+                ForecastPoint(
+                    forecast_run_id=run.id,
+                    target_date=start + timedelta(days=offset),
+                    predicted_demand=1,
+                )
+                for offset in range(14)
+            )
+        db.commit()
+        destination_id = destination.id
+
+    barrier = Barrier(2)
+    def worker(_):
+        with Session(engine) as db:
+            actor = db.get(User, actor_id)
+            barrier.wait(timeout=10)
+            try:
+                generate_recommendation(db, destination_id, medicine_id, 14, actor.id)
+                return 'created'
+            except HTTPException as exc:
+                db.rollback()
+                return str(exc.status_code)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(worker, range(2))) == ['422', 'created']
+    with Session(engine) as db:
+        assert db.scalar(
+            select(func.count()).select_from(RedistributionRecommendation).where(
+                RedistributionRecommendation.destination_facility_id == destination_id
+            )
+        ) == 1
