@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import ensure_facility_access, get_current_user, require_roles, scoped_facility_id
 from app.db.session import get_db
 from app.models.core import RiskAssessment, RiskLevel, RoleCode, User
 from app.schemas.common import CollectionResponse, Pagination
@@ -33,13 +33,14 @@ def create_risk_assessment(
 @router.get("", response_model=CollectionResponse[RiskAssessmentResponse])
 def list_risk_assessments(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     facility_id: UUID | None = Query(default=None),
     medicine_id: UUID | None = Query(default=None),
     risk_level: RiskLevel | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> CollectionResponse[RiskAssessmentResponse]:
+    facility_id = scoped_facility_id(current_user, facility_id)
     filters = []
     if facility_id:
         filters.append(RiskAssessment.facility_id == facility_id)
@@ -66,10 +67,11 @@ def list_risk_assessments(
 def get_risk_assessment(
     assessment_id: UUID,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> RiskAssessmentResponse:
     assessment = db.get(RiskAssessment, assessment_id)
     if assessment is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Risk assessment not found")
+    ensure_facility_access(current_user, assessment.facility_id, "Risk assessment not found")
     return RiskAssessmentResponse.model_validate(assessment)

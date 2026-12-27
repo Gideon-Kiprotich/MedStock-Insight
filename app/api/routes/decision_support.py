@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import ensure_facility_access, get_current_user
 from app.db.session import get_db
 from app.models.core import (
     Facility,
@@ -21,6 +21,7 @@ from app.models.core import (
     RedistributionRecommendation,
     RedistributionRecommendationStatus,
     RiskAssessment,
+    RoleCode,
     User,
 )
 from app.services.forecasting import (
@@ -116,11 +117,12 @@ def forecast_evaluation(
 @router.get("/forecasts/{run_id}/explanation")
 def forecast_explanation(
     run_id: UUID, db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     run = db.get(ForecastRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Forecast run not found")
+    ensure_facility_access(current_user, run.facility_id, "Forecast run not found")
     version = db.get(MLModelVersion, run.model_version_id)
     model = version.code if version else None
     features = (
@@ -148,11 +150,12 @@ def forecast_explanation(
 @router.get("/risk-assessments/{assessment_id}/explanation")
 def risk_explanation(
     assessment_id: UUID, db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     assessment = db.get(RiskAssessment, assessment_id)
     if assessment is None:
         raise HTTPException(status_code=404, detail="Risk assessment not found")
+    ensure_facility_access(current_user, assessment.facility_id, "Risk assessment not found")
     points = db.scalars(select(ForecastPoint).where(
         ForecastPoint.forecast_run_id == assessment.forecast_run_id
     ).order_by(ForecastPoint.target_date)).all()
@@ -164,7 +167,10 @@ def risk_explanation(
     pending = next((rec for rec in recommendations if
                     rec.status == RedistributionRecommendationStatus.PENDING_REVIEW), None)
     donor = None
-    if assessment.projected_shortage_units > 0 and points:
+    is_officer = (
+        current_user is not None and current_user.role.code == RoleCode.INVENTORY_OFFICER
+    )
+    if not is_officer and assessment.projected_shortage_units > 0 and points:
         candidates = [candidate for candidate in get_surplus_candidates(
             db, assessment.medicine_id, min(len(points), 14)
         ) if candidate.facility_id != assessment.facility_id]
