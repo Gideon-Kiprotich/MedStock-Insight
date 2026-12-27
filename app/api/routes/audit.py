@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/audit", tags=["Audit Logs"])
 @router.get("", response_model=CollectionResponse[AuditLogResponse])
 def list_audit_logs(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[
+    current_user: Annotated[
         User,
         Depends(
             require_roles(
@@ -41,6 +41,13 @@ def list_audit_logs(
         filters.append(AuditLog.entity_id == entity_id)
     if user_id:
         filters.append(AuditLog.user_id == user_id)
+    if current_user.role.code == RoleCode.INVENTORY_OFFICER:
+        if user_id is not None and user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Inventory officers may view only their own audit entries",
+            )
+        filters.append(AuditLog.user_id == current_user.id)
 
     query = select(AuditLog).where(*filters).order_by(AuditLog.timestamp.desc())
     items = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()

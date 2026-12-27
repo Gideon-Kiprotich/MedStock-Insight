@@ -20,6 +20,7 @@ from app.schemas.redistributions import (
     RedistributionGenerateRequest,
     RedistributionRecommendationResponse,
 )
+from app.services.access import ensure_facility_participation, facility_participation_filter
 from app.services.redistribution import (
     decide_recommendation,
     generate_recommendation,
@@ -51,7 +52,7 @@ def create_recommendation(
 @router.get("/recommendations", response_model=CollectionResponse[RedistributionRecommendationResponse])
 def list_recommendations(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     status_filter: RedistributionRecommendationStatus | None = Query(default=None, alias="status"),
     destination_facility_id: UUID | None = None,
     source_facility_id: UUID | None = None,
@@ -68,6 +69,13 @@ def list_recommendations(
         filters.append(RedistributionRecommendation.source_facility_id == source_facility_id)
     if medicine_id:
         filters.append(RedistributionRecommendation.medicine_id == medicine_id)
+    participation_filter = facility_participation_filter(
+        current_user,
+        RedistributionRecommendation.source_facility_id,
+        RedistributionRecommendation.destination_facility_id,
+    )
+    if participation_filter is not None:
+        filters.append(participation_filter)
 
     query = select(RedistributionRecommendation).where(*filters).order_by(RedistributionRecommendation.created_at.desc())
     items = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
@@ -87,12 +95,18 @@ def list_recommendations(
 def get_recommendation(
     recommendation_id: UUID,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> RedistributionRecommendationResponse:
     recommendation = db.get(RedistributionRecommendation, recommendation_id)
     if recommendation is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Redistribution recommendation not found")
+    ensure_facility_participation(
+        current_user,
+        recommendation.source_facility_id,
+        recommendation.destination_facility_id,
+        "Redistribution recommendation not found",
+    )
     return RedistributionRecommendationResponse.model_validate(recommendation)
 
 
@@ -122,7 +136,10 @@ def reject_recommendation(
 def list_surplus(
     medicine_id: UUID,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[
+        User,
+        Depends(require_roles(RoleCode.ADMINISTRATOR, RoleCode.SUPPLY_CHAIN_MANAGER)),
+    ],
     planning_horizon_days: int = Query(default=14, ge=1, le=90),
 ) -> CollectionResponse[RedistributionCandidateResponse]:
     positions = get_surplus_candidates(db, medicine_id, planning_horizon_days)
@@ -150,7 +167,10 @@ def list_surplus(
 def list_shortages(
     medicine_id: UUID,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[
+        User,
+        Depends(require_roles(RoleCode.ADMINISTRATOR, RoleCode.SUPPLY_CHAIN_MANAGER)),
+    ],
     planning_horizon_days: int = Query(default=14, ge=1, le=90),
 ) -> CollectionResponse[RedistributionCandidateResponse]:
     positions = get_shortage_candidates(db, medicine_id, planning_horizon_days)

@@ -10,6 +10,7 @@ from app.db.session import get_db
 from app.models.core import RedistributionTransfer, RedistributionTransferStatus, RoleCode, User
 from app.schemas.common import CollectionResponse, Pagination
 from app.schemas.transfers import TransferCancel, TransferCreate, TransferResponse
+from app.services.access import ensure_facility_participation, facility_participation_filter
 from app.services.transfer import (
     cancel_transfer,
     complete_transfer,
@@ -36,7 +37,7 @@ def create_transfer_endpoint(
 @router.get("", response_model=CollectionResponse[TransferResponse])
 def list_transfers_endpoint(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     status_filter: RedistributionTransferStatus | None = Query(default=None, alias="status"),
     source_facility_id: UUID | None = None,
     destination_facility_id: UUID | None = None,
@@ -56,6 +57,13 @@ def list_transfers_endpoint(
         filters.append(RedistributionTransfer.medicine_id == medicine_id)
     if recommendation_id:
         filters.append(RedistributionTransfer.recommendation_id == recommendation_id)
+    participation_filter = facility_participation_filter(
+        current_user,
+        RedistributionTransfer.source_facility_id,
+        RedistributionTransfer.destination_facility_id,
+    )
+    if participation_filter is not None:
+        filters.append(participation_filter)
 
     query = (
         select(RedistributionTransfer)
@@ -79,9 +87,15 @@ def list_transfers_endpoint(
 def get_transfer_endpoint(
     transfer_id: UUID,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> TransferResponse:
     transfer = get_transfer(db=db, transfer_id=transfer_id)
+    ensure_facility_participation(
+        current_user,
+        transfer.source_facility_id,
+        transfer.destination_facility_id,
+        "Transfer not found",
+    )
     return TransferResponse.model_validate(transfer)
 
 

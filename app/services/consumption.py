@@ -6,7 +6,6 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import scoped_facility_id
 from app.models.core import (
     Facility,
     InventoryTransaction,
@@ -23,6 +22,7 @@ from app.schemas.consumption import (
     ConsumptionSummaryResponse,
     ConsumptionTrendPointResponse,
 )
+from app.services.access import scoped_facility_id
 
 
 def _medicine_name(medicine: Medicine) -> str:
