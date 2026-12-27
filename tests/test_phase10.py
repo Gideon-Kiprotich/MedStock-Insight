@@ -45,7 +45,7 @@ def context(stock=100, safety=20, demand=5, donor_stock=150, incoming=None):
         }
 
     return {
-        "version": "scenario-1.0",
+        "version": "scenario-1.1",
         "assessment_date": str(today),
         "destination": position("destination", stock),
         "donors": [position("donor", donor_stock)],
