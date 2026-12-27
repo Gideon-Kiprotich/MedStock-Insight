@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -28,6 +28,7 @@ CALCULATION_VERSION = "1.0"
 CRITICAL_BREACH_DAYS = 5
 HIGH_BREACH_DAYS = 10
 MEDIUM_BREACH_DAYS = 15
+MAX_FORECAST_AGE_DAYS = 3
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,37 @@ def _get_forecast_run(
     return run
 
 
+def usable_forecast_points(db: Session, run: ForecastRun, today: date) -> list[ForecastPoint]:
+    generated_on = run.forecast_start_date - timedelta(days=1)
+    if (today - generated_on).days > MAX_FORECAST_AGE_DAYS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Forecast is stale: generated on {generated_on.isoformat()}. "
+                "Generate a new forecast first."
+            ),
+        )
+    points = list(
+        db.scalars(
+            select(ForecastPoint)
+            .where(
+                ForecastPoint.forecast_run_id == run.id,
+                ForecastPoint.target_date >= today,
+            )
+            .order_by(ForecastPoint.target_date)
+        ).all()
+    )
+    if not points:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Forecast is stale: it has no daily points from today onwards. "
+                "Generate a new forecast first."
+            ),
+        )
+    return points
+
+
 def generate_risk_assessment(
     db: Session, facility_id: UUID, medicine_id: UUID, forecast_run_id: UUID | None = None,
     assessment_date: date | None = None,
@@ -160,14 +192,9 @@ def generate_risk_assessment(
     )
     inventory_on_hand = Decimal(balance.quantity_on_hand) if balance else Decimal("0")
 
+    today = assessment_date or date.today()
     run = _get_forecast_run(db, facility_id, medicine_id, forecast_run_id)
-    points = db.scalars(
-        select(ForecastPoint)
-        .where(ForecastPoint.forecast_run_id == run.id)
-        .order_by(ForecastPoint.target_date)
-    ).all()
-    if not points:
-        raise HTTPException(status_code=422, detail="Forecast run contains no forecast points")
+    points = usable_forecast_points(db, run, today)
 
     end_date = points[-1].target_date
     incoming_rows = db.execute(
@@ -189,7 +216,7 @@ def generate_risk_assessment(
     ]
 
     calculation = calculate_risk(
-        assessment_date=assessment_date or date.today(),
+        assessment_date=today,
         inventory_on_hand=inventory_on_hand,
         safety_stock=Decimal(policy.safety_stock),
         forecast_points=[(point.target_date, Decimal(point.predicted_demand)) for point in points],

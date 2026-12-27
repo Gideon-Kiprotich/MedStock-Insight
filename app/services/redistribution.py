@@ -27,7 +27,7 @@ from app.models.core import (
     RiskAssessment,
 )
 from app.services.audit import log_audit_event
-from app.services.risk import calculate_risk
+from app.services.risk import calculate_risk, usable_forecast_points
 
 CALCULATION_VERSION = "redistribution-1.2"
 DEFAULT_EXPIRY_HOURS = 24
@@ -75,13 +75,11 @@ def _forecast_points(
     if run is None or run.status != ForecastRunStatus.COMPLETED:
         raise HTTPException(status_code=422, detail="No completed forecast run is available")
 
-    points = db.scalars(
-        select(ForecastPoint)
-        .where(ForecastPoint.forecast_run_id == run.id)
-        .order_by(ForecastPoint.target_date)
-        .limit(planning_horizon_days)
-    ).all()
-    if len(points) < planning_horizon_days:
+    today = date.today()
+    points = usable_forecast_points(db, run, today)
+    age = (today - run.forecast_start_date).days + 1
+    points = points[:planning_horizon_days]
+    if len(points) < planning_horizon_days - max(age, 0):
         raise HTTPException(
             status_code=422,
             detail=f"Forecast contains only {len(points)} daily points; {planning_horizon_days} are required",
