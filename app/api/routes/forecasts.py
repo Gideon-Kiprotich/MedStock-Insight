@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import ensure_facility_access, get_current_user, require_roles, scoped_facility_id
 from app.db.session import get_db
 from app.models.core import ForecastPoint, ForecastRun, RoleCode, User
 from app.schemas.common import CollectionResponse, Pagination
@@ -47,12 +47,13 @@ def create_forecast(
 @router.get("", response_model=CollectionResponse[ForecastRunResponse])
 def list_forecasts(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     facility_id: UUID | None = Query(default=None),
     medicine_id: UUID | None = Query(default=None),
     page: int = 1,
     page_size: int = 50,
 ) -> CollectionResponse[ForecastRunResponse]:
+    facility_id = scoped_facility_id(current_user, facility_id)
     filters = []
     if facility_id:
         filters.append(ForecastRun.facility_id == facility_id)
@@ -79,12 +80,13 @@ def list_forecasts(
 def get_forecast(
     run_id: UUID,
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> ForecastSummaryResponse:
     run = db.get(ForecastRun, run_id)
     if run is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Forecast run not found")
+    ensure_facility_access(current_user, run.facility_id, "Forecast run not found")
     points = db.scalars(
         select(ForecastPoint).where(ForecastPoint.forecast_run_id == run.id).order_by(ForecastPoint.target_date)
     ).all()

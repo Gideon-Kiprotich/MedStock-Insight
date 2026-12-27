@@ -6,12 +6,12 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.deps import scoped_facility_id
 from app.models.core import (
     Facility,
     InventoryTransaction,
     InventoryTransactionType,
     Medicine,
-    RoleCode,
     User,
 )
 from app.schemas.common import Pagination
@@ -53,18 +53,7 @@ def list_consumption(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="start_date must be on or before end_date",
         )
-    if current_user.role.code == RoleCode.INVENTORY_OFFICER:
-        if current_user.facility_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Inventory officer is not assigned to a facility",
-            )
-        if facility_id is not None and facility_id != current_user.facility_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Inventory officers may view only their assigned facility",
-            )
-        facility_id = current_user.facility_id
+    facility_id = scoped_facility_id(current_user, facility_id)
 
     filters = [InventoryTransaction.transaction_type == InventoryTransactionType.CONSUMPTION]
     if facility_id:

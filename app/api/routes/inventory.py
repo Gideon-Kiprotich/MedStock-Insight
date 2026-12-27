@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import get_current_user, require_roles, scoped_facility_id
 from app.db.session import get_db
 from app.models.core import InventoryBalance, InventoryTransaction, RoleCode, User
 from app.schemas.common import CollectionResponse, Pagination
@@ -22,12 +22,13 @@ router = APIRouter(prefix="/inventory", tags=["Inventory"])
 @router.get("", response_model=CollectionResponse[InventoryBalanceResponse])
 def list_inventory(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     facility_id: UUID | None = Query(default=None),
     medicine_id: UUID | None = Query(default=None),
     page: int = 1,
     page_size: int = 50,
 ) -> CollectionResponse[InventoryBalanceResponse]:
+    facility_id = scoped_facility_id(current_user, facility_id)
     filters = []
     if facility_id:
         filters.append(InventoryBalance.facility_id == facility_id)
@@ -51,12 +52,13 @@ def list_inventory(
 @router.get("/transactions", response_model=CollectionResponse[InventoryTransactionResponse])
 def list_transactions(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
     facility_id: UUID | None = Query(default=None),
     medicine_id: UUID | None = Query(default=None),
     page: int = 1,
     page_size: int = 50,
 ) -> CollectionResponse[InventoryTransactionResponse]:
+    facility_id = scoped_facility_id(current_user, facility_id)
     filters = []
     if facility_id:
         filters.append(InventoryTransaction.facility_id == facility_id)

@@ -42,3 +42,30 @@ def require_roles(*roles: RoleCode) -> Callable:
         return current_user
 
     return dependency
+
+
+def scoped_facility_id(user: User, requested: UUID | None) -> UUID | None:
+    if user.role.code != RoleCode.INVENTORY_OFFICER:
+        return requested
+    if user.facility_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Inventory officer is not assigned to a facility",
+        )
+    if requested is not None and requested != user.facility_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Inventory officers may view only their assigned facility",
+        )
+    return user.facility_id
+
+
+def ensure_facility_access(
+    user: User | None,
+    facility_id: UUID,
+    not_found_detail: str = "Record not found",
+) -> None:
+    if user is None or user.role.code != RoleCode.INVENTORY_OFFICER:
+        return
+    if user.facility_id != facility_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found_detail)
