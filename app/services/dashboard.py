@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.models.core import (
     Facility,
+    InventoryBalance,
     Medicine,
     RedistributionRecommendation,
     RedistributionRecommendationStatus,
@@ -30,6 +31,18 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _classify_inventory_health(
+    currently_out_of_stock: bool,
+    inventory_on_hand: Decimal,
+    risk_level: RiskLevel,
+) -> str:
+    if currently_out_of_stock or Decimal(inventory_on_hand) <= 0:
+        return "stockout"
+    if risk_level in (RiskLevel.CRITICAL, RiskLevel.HIGH, RiskLevel.MEDIUM):
+        return "at_risk"
+    return "healthy"
 
 
 def get_dashboard_read_model(
@@ -91,7 +104,8 @@ def get_dashboard_read_model(
     high_count = 0
     medium_count = 0
     low_count = 0
-    active_stockouts = 0
+    health_totals = {"healthy": 0, "at_risk": 0, "stockout": 0}
+    facility_health: dict[UUID, dict[str, int]] = {}
 
     risk_items: list[DashboardRiskItem] = []
     for risk, fac, med in risk_rows:
@@ -104,8 +118,16 @@ def get_dashboard_read_model(
         elif risk.risk_level == RiskLevel.LOW:
             low_count += 1
 
-        if risk.currently_out_of_stock or Decimal(risk.inventory_on_hand) <= 0:
-            active_stockouts += 1
+        category = _classify_inventory_health(
+            risk.currently_out_of_stock,
+            risk.inventory_on_hand,
+            risk.risk_level,
+        )
+        health_totals[category] += 1
+        fac_health = facility_health.setdefault(
+            fac.id, {"healthy": 0, "at_risk": 0, "stockout": 0}
+        )
+        fac_health[category] += 1
 
         risk_items.append(
             DashboardRiskItem(
@@ -125,6 +147,28 @@ def get_dashboard_read_model(
                 data_classification="PREDICTED",
             )
         )
+
+    not_assessed_query = (
+        select(func.count())
+        .select_from(InventoryBalance)
+        .join(Facility, InventoryBalance.facility_id == Facility.id)
+        .join(Medicine, InventoryBalance.medicine_id == Medicine.id)
+        .where(
+            Facility.is_active.is_(True),
+            Medicine.is_active.is_(True),
+            ~select(RiskAssessment.id)
+            .where(
+                RiskAssessment.facility_id == InventoryBalance.facility_id,
+                RiskAssessment.medicine_id == InventoryBalance.medicine_id,
+            )
+            .exists(),
+        )
+    )
+    if facility_id:
+        not_assessed_query = not_assessed_query.where(InventoryBalance.facility_id == facility_id)
+    if medicine_id:
+        not_assessed_query = not_assessed_query.where(InventoryBalance.medicine_id == medicine_id)
+    not_assessed_count = db.scalar(not_assessed_query) or 0
 
     # Sort risk items deterministically by urgency (CRITICAL -> HIGH -> MEDIUM -> LOW), then days_to_breach asc
     level_order = {RiskLevel.CRITICAL: 0, RiskLevel.HIGH: 1, RiskLevel.MEDIUM: 2, RiskLevel.LOW: 3}
@@ -224,11 +268,7 @@ def get_dashboard_read_model(
     transfer_rows = db.execute(transfer_stmt).all()
 
     recent_transfers: list[DashboardTransferItem] = []
-    in_transit_count = 0
     for tr, s_fac, d_fac, med in transfer_rows:
-        if tr.status == RedistributionTransferStatus.IN_TRANSIT:
-            in_transit_count += 1
-
         recent_transfers.append(
             DashboardTransferItem(
                 transfer_id=tr.id,
@@ -249,15 +289,48 @@ def get_dashboard_read_model(
         )
 
     # 5. Inventory Health Aggregate
-    stockout_health = active_stockouts
-    at_risk_health = critical_count + high_count + medium_count
-    # Healthy count is remaining tracked medicines/balances not in stockout or risk
-    healthy_health = max(medicines_tracked - stockout_health - at_risk_health, 0)
+    in_transit_filters = [RedistributionTransfer.status == RedistributionTransferStatus.IN_TRANSIT]
+    if facility_id:
+        in_transit_filters.append(
+            (RedistributionTransfer.source_facility_id == facility_id)
+            | (RedistributionTransfer.destination_facility_id == facility_id)
+        )
+    if medicine_id:
+        in_transit_filters.append(RedistributionTransfer.medicine_id == medicine_id)
+    in_transit_rows = db.execute(
+        select(
+            RedistributionTransfer.source_facility_id,
+            RedistributionTransfer.destination_facility_id,
+        )
+        .join(SourceFac, RedistributionTransfer.source_facility_id == SourceFac.id)
+        .join(DestFac, RedistributionTransfer.destination_facility_id == DestFac.id)
+        .join(Medicine, RedistributionTransfer.medicine_id == Medicine.id)
+        .where(
+            SourceFac.is_active.is_(True),
+            DestFac.is_active.is_(True),
+            Medicine.is_active.is_(True),
+            *in_transit_filters,
+        )
+    ).all()
+    in_transit_count = len(in_transit_rows)
+    in_transit_by_facility: dict[UUID, int] = {}
+    for source_facility_id, destination_facility_id in in_transit_rows:
+        in_transit_by_facility[source_facility_id] = (
+            in_transit_by_facility.get(source_facility_id, 0) + 1
+        )
+        if destination_facility_id != source_facility_id:
+            in_transit_by_facility[destination_facility_id] = (
+                in_transit_by_facility.get(destination_facility_id, 0) + 1
+            )
+
+    stockout_health = health_totals["stockout"]
+    at_risk_health = health_totals["at_risk"]
+    healthy_health = health_totals["healthy"]
 
     summary = DashboardSummary(
         facilities_count=facilities_count,
         medicines_tracked=medicines_tracked,
-        active_stockouts=active_stockouts,
+        active_stockouts=stockout_health,
         critical_risk_count=critical_count,
         high_risk_count=high_count,
         medium_risk_count=medium_count,
@@ -268,6 +341,7 @@ def get_dashboard_read_model(
             healthy_count=healthy_health,
             at_risk_count=at_risk_health,
             stockout_count=stockout_health,
+            not_assessed_count=not_assessed_count,
         ),
         data_timestamp=now,
     )
@@ -282,17 +356,16 @@ def get_dashboard_read_model(
     for fac in active_facilities:
         # Filter risk items for this facility
         fac_risk = [r for r in risk_items if r.facility_id == fac.id]
-        fac_stockout = sum(1 for r in fac_risk if r.current_stock <= 0)
+        fac_health = facility_health.get(fac.id, {"healthy": 0, "at_risk": 0, "stockout": 0})
+        fac_stockout = fac_health["stockout"]
         fac_crit_high = sum(1 for r in fac_risk if r.risk_level in (RiskLevel.CRITICAL, RiskLevel.HIGH))
-        fac_at_risk = sum(1 for r in fac_risk if r.risk_level in (RiskLevel.CRITICAL, RiskLevel.HIGH, RiskLevel.MEDIUM))
-        fac_healthy = max(len(fac_risk) - fac_stockout - fac_at_risk, 0)
+        fac_at_risk = fac_health["at_risk"]
+        fac_healthy = fac_health["healthy"]
 
         fac_pending = sum(
             1 for r in redistribution_queue if (r.source_facility_id == fac.id or r.destination_facility_id == fac.id) and r.status == RedistributionRecommendationStatus.PENDING_REVIEW
         )
-        fac_in_transit = sum(
-            1 for t in recent_transfers if (t.source_facility_id == fac.id or t.destination_facility_id == fac.id) and t.status == RedistributionTransferStatus.IN_TRANSIT
-        )
+        fac_in_transit = in_transit_by_facility.get(fac.id, 0)
 
         facility_summaries.append(
             DashboardFacilitySummary(

@@ -15,6 +15,7 @@ class DashboardInventoryHealth(BaseModel):
     healthy_count: int = Field(default=0, ge=0)
     at_risk_count: int = Field(default=0, ge=0)
     stockout_count: int = Field(default=0, ge=0)
+    not_assessed_count: int = Field(default=0, ge=0)
 
 
 class DashboardSummary(BaseModel):
