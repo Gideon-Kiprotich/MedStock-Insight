@@ -5,6 +5,7 @@ import type { Facility, InventoryBalance, InventoryTransaction, Medicine } from 
 import { DataBadge } from '../components/common/DataBadge';
 import { Package, History, Building2, Pill, Filter, Plus, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { inputDate } from '../utils/date';
 
 export const InventoryPage: React.FC = () => {
   const { user } = useAuth();
@@ -23,6 +24,7 @@ export const InventoryPage: React.FC = () => {
   const [txMedicineId, setTxMedicineId] = useState('');
   const [txType, setTxType] = useState('RECEIPT');
   const [txQty, setTxQty] = useState<number>(0);
+  const [txDate, setTxDate] = useState(inputDate(new Date()));
   const [txRef, setTxRef] = useState('');
   const [txNotes, setTxNotes] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
@@ -65,10 +67,21 @@ export const InventoryPage: React.FC = () => {
   const getMedicineName = (id: string) => (() => { const medicine = medicines.find((m) => m.id === id); return medicine ? medicineLabel(medicine) : id; })();
   const getMedicineUnit = (id: string) => medicines.find((m) => m.id === id)?.unit_of_measure || 'units';
 
+  const openTxModal = () => {
+    setTxDate(inputDate(new Date()));
+    setErrorMsg(null);
+    setShowTxModal(true);
+  };
+
+  const closeTxModal = () => {
+    setShowTxModal(false);
+    setErrorMsg(null);
+  };
+
   const handleRecordTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!txFacilityId || !txMedicineId || txQty <= 0) {
-      setErrorMsg('Please select facility, medicine, and enter valid quantity.');
+    if (!txFacilityId || !txMedicineId || !txDate || txQty <= 0) {
+      setErrorMsg('Please select facility, medicine, date, and enter valid quantity.');
       return;
     }
     setActionLoading(true);
@@ -79,6 +92,7 @@ export const InventoryPage: React.FC = () => {
         medicine_id: txMedicineId,
         transaction_type: txType,
         quantity: Number(txQty),
+        transaction_date: txDate,
         reference_number: txRef || undefined,
         notes: txNotes || undefined,
       });
@@ -108,7 +122,7 @@ export const InventoryPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-3">
           {canRecordTx && (
             <button
-              onClick={() => setShowTxModal(true)}
+              onClick={openTxModal}
               className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-lg shadow-emerald-900/30"
             >
               <Plus className="w-4 h-4" />
@@ -119,7 +133,7 @@ export const InventoryPage: React.FC = () => {
         </div>
       </div>
 
-      {errorMsg && (
+      {errorMsg && !showTxModal && (
         <div className="p-4 rounded-xl bg-red-50/60 border border-red-500/50 text-red-700 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
@@ -275,10 +289,21 @@ export const InventoryPage: React.FC = () => {
               Add receipt, consumption, or manual ledger adjustment.
             </p>
 
-            <form onSubmit={handleRecordTransaction} className="space-y-4">
+            <form
+              aria-label="Record inventory transaction form"
+              onSubmit={handleRecordTransaction}
+              className="space-y-4"
+            >
+              {errorMsg && (
+                <p role="alert" className="p-3 rounded-lg bg-red-50 border border-red-500/50 text-red-700 text-xs">
+                  {errorMsg}
+                </p>
+              )}
+
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Facility</label>
+                <label htmlFor="tx-facility" className="block text-xs font-medium text-slate-700 mb-1">Facility</label>
                 <select
+                  id="tx-facility"
                   required
                   value={txFacilityId}
                   onChange={(e) => setTxFacilityId(e.target.value)}
@@ -292,8 +317,9 @@ export const InventoryPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Medicine</label>
+                <label htmlFor="tx-medicine" className="block text-xs font-medium text-slate-700 mb-1">Medicine</label>
                 <select
+                  id="tx-medicine"
                   required
                   value={txMedicineId}
                   onChange={(e) => setTxMedicineId(e.target.value)}
@@ -308,8 +334,9 @@ export const InventoryPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Transaction Type</label>
+                  <label htmlFor="tx-type" className="block text-xs font-medium text-slate-700 mb-1">Transaction Type</label>
                   <select
+                    id="tx-type"
                     value={txType}
                     onChange={(e) => setTxType(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
@@ -322,11 +349,13 @@ export const InventoryPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Quantity</label>
+                  <label htmlFor="tx-quantity" className="block text-xs font-medium text-slate-700 mb-1">Quantity</label>
                   <input
+                    id="tx-quantity"
                     type="number"
                     required
-                    min={1}
+                    min="0.01"
+                    step="0.01"
                     value={txQty}
                     onChange={(e) => setTxQty(Number(e.target.value))}
                     className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
@@ -335,8 +364,22 @@ export const InventoryPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Reference Number</label>
+                <label htmlFor="tx-date" className="block text-xs font-medium text-slate-700 mb-1">Transaction Date</label>
                 <input
+                  id="tx-date"
+                  type="date"
+                  required
+                  max={inputDate(new Date())}
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="tx-ref" className="block text-xs font-medium text-slate-700 mb-1">Reference Number</label>
+                <input
+                  id="tx-ref"
                   type="text"
                   value={txRef}
                   onChange={(e) => setTxRef(e.target.value)}
@@ -346,8 +389,9 @@ export const InventoryPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Notes</label>
+                <label htmlFor="tx-notes" className="block text-xs font-medium text-slate-700 mb-1">Notes</label>
                 <input
+                  id="tx-notes"
                   type="text"
                   value={txNotes}
                   onChange={(e) => setTxNotes(e.target.value)}
@@ -359,7 +403,7 @@ export const InventoryPage: React.FC = () => {
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowTxModal(false)}
+                  onClick={closeTxModal}
                   className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium"
                 >
                   Cancel

@@ -19,11 +19,7 @@ import type {
 } from '../types/api';
 import { medicineLabel } from '../utils/labels';
 import { DataBadge } from '../components/common/DataBadge';
-
-const inputDate = (date: Date) => {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 10);
-};
+import { inputDate } from '../utils/date';
 
 const daysAgo = (days: number) => {
   const value = new Date();
