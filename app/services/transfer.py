@@ -180,11 +180,6 @@ def dispatch_transfer(
         )
 
     now = datetime.now(timezone.utc)
-    if _ensure_utc(recommendation.expires_at) <= now:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Associated recommendation has expired",
-        )
 
     source_policy = db.scalar(
         select(FacilityMedicinePolicy).where(

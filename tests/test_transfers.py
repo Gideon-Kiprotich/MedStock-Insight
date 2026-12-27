@@ -465,3 +465,109 @@ def test_expired_batch_is_rejected_before_creation_and_dispatch(db_session, samp
     assert error.value.status_code == 409
     assert db_session.scalars(select(InventoryTransaction)).all() == []
     assert db_session.scalar(select(InventoryBalance).where(InventoryBalance.facility_id == transfer.source_facility_id)).quantity_on_hand == before
+
+
+def _pending_recommendation(db_session: Session, expires_at: datetime) -> RedistributionRecommendation:
+    scm_user = db_session.scalar(select(User).where(User.email == "scm@test.com"))
+    source = db_session.scalar(select(Facility).where(Facility.code == "FAC-SRC"))
+    destination = db_session.scalar(select(Facility).where(Facility.code == "FAC-DST"))
+    medicine = db_session.scalar(select(Medicine).where(Medicine.code == "MED-001"))
+    recommendation = RedistributionRecommendation(
+        source_facility_id=source.id,
+        destination_facility_id=destination.id,
+        medicine_id=medicine.id,
+        status=RedistributionRecommendationStatus.PENDING_REVIEW,
+        planning_horizon_days=14,
+        source_surplus_units=Decimal("500.00"),
+        destination_shortage_units=Decimal("200.00"),
+        recommended_quantity=Decimal("200.00"),
+        source_inventory_before=Decimal("1000.00"),
+        destination_inventory_before=Decimal("50.00"),
+        source_safety_stock=Decimal("100.00"),
+        destination_safety_stock=Decimal("100.00"),
+        source_projected_end_inventory=Decimal("500.00"),
+        destination_projected_end_inventory=Decimal("250.00"),
+        constraint_results={"recommendation_feasible": True},
+        expires_at=expires_at,
+        created_by=scm_user.id,
+    )
+    db_session.add(recommendation)
+    db_session.commit()
+    db_session.refresh(recommendation)
+    return recommendation
+
+
+def test_approved_transfer_dispatches_after_recommendation_expired(
+    db_session: Session, sample_approved_recommendation
+):
+    scm_user = db_session.scalar(select(User).where(User.email == "scm@test.com"))
+    payload = TransferCreate(recommendation_id=sample_approved_recommendation.id, quantity=Decimal("100.00"))
+    transfer = create_transfer(db_session, payload, scm_user)
+
+    sample_approved_recommendation.expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    db_session.commit()
+
+    dispatched = dispatch_transfer(db_session, transfer.id, scm_user)
+    assert dispatched.status == RedistributionTransferStatus.IN_TRANSIT
+
+
+def test_approval_extends_recommendation_expiry_by_24_hours(db_session: Session):
+    scm_user = db_session.scalar(select(User).where(User.email == "scm@test.com"))
+    recommendation = _pending_recommendation(
+        db_session, datetime.now(timezone.utc) + timedelta(minutes=1)
+    )
+
+    before = datetime.now(timezone.utc)
+    approved = decide_recommendation(
+        db_session, recommendation.id, approved=True, reviewer_id=scm_user.id, note=None
+    )
+    after = datetime.now(timezone.utc)
+
+    assert approved.status == RedistributionRecommendationStatus.APPROVED
+    expires = approved.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    assert before + timedelta(hours=24) - timedelta(seconds=1) <= expires
+    assert expires <= after + timedelta(hours=24) + timedelta(seconds=1)
+
+
+def test_approving_expired_recommendation_returns_409_and_marks_expired(db_session: Session):
+    scm_user = db_session.scalar(select(User).where(User.email == "scm@test.com"))
+    recommendation = _pending_recommendation(
+        db_session, datetime.now(timezone.utc) - timedelta(minutes=1)
+    )
+
+    with pytest.raises(HTTPException) as error:
+        decide_recommendation(
+            db_session, recommendation.id, approved=True, reviewer_id=scm_user.id, note=None
+        )
+
+    assert error.value.status_code == 409
+    db_session.refresh(recommendation)
+    assert recommendation.status == RedistributionRecommendationStatus.EXPIRED
+
+
+def test_dispatch_with_expired_recommendation_still_enforces_safety_stock(
+    db_session: Session, sample_approved_recommendation
+):
+    scm_user = db_session.scalar(select(User).where(User.email == "scm@test.com"))
+    payload = TransferCreate(recommendation_id=sample_approved_recommendation.id, quantity=Decimal("150.00"))
+    transfer = create_transfer(db_session, payload, scm_user)
+
+    sample_approved_recommendation.expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    source_balance = db_session.scalar(
+        select(InventoryBalance).where(
+            InventoryBalance.facility_id == transfer.source_facility_id,
+            InventoryBalance.medicine_id == transfer.medicine_id,
+        )
+    )
+    source_balance.quantity_on_hand = Decimal("200.00")
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as error:
+        dispatch_transfer(db_session, transfer.id, scm_user)
+
+    assert error.value.status_code == 409
+    assert "safety stock" in error.value.detail.lower()
+    db_session.refresh(transfer)
+    assert transfer.status == RedistributionTransferStatus.APPROVED

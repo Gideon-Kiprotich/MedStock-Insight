@@ -480,6 +480,7 @@ def decide_recommendation(
             "revalidated_at": now.isoformat(),
         }
         recommendation.status = RedistributionRecommendationStatus.APPROVED
+        recommendation.expires_at = now + timedelta(hours=DEFAULT_EXPIRY_HOURS)
         action = "RECOMMENDATION_APPROVED"
     else:
         recommendation.status = RedistributionRecommendationStatus.REJECTED
