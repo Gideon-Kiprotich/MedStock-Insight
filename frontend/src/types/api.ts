@@ -365,6 +365,7 @@ export interface DashboardSummary {
     healthy_count: number;
     at_risk_count: number;
     stockout_count: number;
+    not_assessed_count?: number;
   };
   data_timestamp: string;
 }

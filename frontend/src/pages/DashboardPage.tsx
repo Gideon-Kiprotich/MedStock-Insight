@@ -192,7 +192,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             </div>
           </div>
           <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-slate-500">{summary.medicines_tracked} medicines tracked</span>
+            <span className="text-slate-500">
+              {`${summary.inventory_health.healthy_count + summary.inventory_health.at_risk_count + summary.inventory_health.stockout_count} pairs assessed, ${summary.inventory_health.not_assessed_count ?? 0} not assessed`}
+            </span>
             <DataBadge type="DERIVED" />
           </div>
         </div>
