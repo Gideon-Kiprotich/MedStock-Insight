@@ -27,7 +27,7 @@ from app.models.core import (
 from app.services.redistribution import _forecast_points, calculate_stock_position
 from app.services.risk import calculate_risk
 
-VERSION = "scenario-1.0"
+VERSION = "scenario-1.1"
 
 
 class ScenarioParameters(BaseModel):
@@ -116,7 +116,13 @@ def position_result(
         incoming_schedule=incoming,
     )
     demand = sum((q for _, q in points), Decimal(0))
-    position = calculate_stock_position(stock, safety, demand, risk.incoming_stock_quantity)
+    position = calculate_stock_position(
+        stock,
+        safety,
+        demand,
+        risk.incoming_stock_quantity,
+        lowest_projected=risk.minimum_projected_stock,
+    )
     projected = stock
     trajectory = []
     for d, q in points:
@@ -132,7 +138,7 @@ def position_result(
         "projected_end_inventory": position.projected_end_inventory,
         "incoming_quantity": risk.incoming_stock_quantity,
         "projected_stockout_date": risk.projected_stockout_date,
-        "available_surplus": max(Decimal(0), min(position.available_surplus, stock - safety)),
+        "available_surplus": position.available_surplus,
         "trajectory": trajectory,
     }
 
@@ -195,7 +201,7 @@ def simulate(context: dict, params: dict) -> dict:
         f"Daily projected consumption changes from {baseline['daily_demand']:.2f} to {scenario['daily_demand']:.2f}; opening stock from {baseline['current_stock']:.2f} to {scenario['current_stock']:.2f}.",
         f"Confirmed incoming stock within the horizon changes from {baseline['incoming_quantity']:.2f} to {scenario['incoming_quantity']:.2f} after a {params['lead_time_adjustment_days']}-day delivery delay.",
         f"Safety-stock breach: {baseline['days_to_breach']} → {scenario['days_to_breach']} days (None means no breach in this horizon). Risk: {baseline['risk_level']} → {scenario['risk_level']}.",
-        "Donors remain at baseline. Usable donor surplus is capped by both projected surplus and current stock above safety. The suggested quantity addresses end-of-horizon shortage; it does not guarantee prevention of an earlier stockout or execute a transfer.",
+        "Donors stay at baseline. Surplus and shortage use the lowest projected stock in the horizon, including today; no transfer is executed.",
     ]
     return jsonable_encoder(
         {

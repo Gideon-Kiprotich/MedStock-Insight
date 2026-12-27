@@ -27,8 +27,9 @@ from app.models.core import (
     RiskAssessment,
 )
 from app.services.audit import log_audit_event
+from app.services.risk import calculate_risk
 
-CALCULATION_VERSION = "redistribution-1.1"
+CALCULATION_VERSION = "redistribution-1.2"
 DEFAULT_EXPIRY_HOURS = 24
 
 
@@ -105,11 +106,18 @@ def calculate_stock_position(
     incoming_stock: Decimal = Decimal("0"),
     committed_in: Decimal = Decimal("0"),
     committed_out: Decimal = Decimal("0"),
+    lowest_projected: Decimal | None = None,
 ) -> FacilityStockPosition:
-    base = current_inventory + incoming_stock - committed_out - forecast_demand
-    available_surplus = max(base - safety_stock, Decimal("0"))
-    calculated_shortage = max(safety_stock - (base + committed_in), Decimal("0"))
-    projected_end = base + committed_in
+    end = current_inventory + incoming_stock - forecast_demand
+    lowest = (
+        lowest_projected
+        if lowest_projected is not None
+        else min(current_inventory, end)
+    )
+    lowest = lowest - committed_out
+    available_surplus = max(lowest - safety_stock, Decimal("0"))
+    calculated_shortage = max(safety_stock - (lowest + committed_in), Decimal("0"))
+    projected_end = end - committed_out + committed_in
     return FacilityStockPosition(
         facility_id=UUID(int=0),
         medicine_id=UUID(int=0),
@@ -123,7 +131,9 @@ def calculate_stock_position(
     )
 
 
-def _confirmed_incoming_stock(db: Session, facility_id: UUID, medicine_id: UUID, start_date: date, end_date: date) -> Decimal:
+def _confirmed_incoming_stock(
+    db: Session, facility_id: UUID, medicine_id: UUID, start_date: date, end_date: date
+) -> list[tuple[date, Decimal]]:
     rows = db.execute(
         select(
             PurchaseOrder.expected_delivery_date,
@@ -139,10 +149,11 @@ def _confirmed_incoming_stock(db: Session, facility_id: UUID, medicine_id: UUID,
             PurchaseOrderItem.quantity_ordered > PurchaseOrderItem.quantity_received,
         )
     ).all()
-    return sum(
-        (Decimal(quantity) for _, quantity in rows if Decimal(quantity) > 0),
-        Decimal("0"),
-    )
+    return [
+        (delivery_date, Decimal(quantity))
+        for delivery_date, quantity in rows
+        if Decimal(quantity) > 0
+    ]
 
 
 def _open_commitments(db: Session, facility_id: UUID, medicine_id: UUID) -> tuple[Decimal, Decimal]:
@@ -241,14 +252,23 @@ def _get_position(
     forecast_demand = sum((Decimal(point.predicted_demand) for point in points), Decimal("0"))
     current = _current_inventory(db, facility_id, medicine_id)
     incoming = _confirmed_incoming_stock(db, facility_id, medicine_id, points[0].target_date, points[-1].target_date)
+    risk = calculate_risk(
+        assessment_date=date.today(),
+        inventory_on_hand=current,
+        safety_stock=Decimal(policy.safety_stock),
+        forecast_points=[(point.target_date, Decimal(point.predicted_demand)) for point in points],
+        incoming_schedule=incoming,
+    )
+    incoming_total = sum((quantity for _, quantity in incoming), Decimal("0"))
     committed_in, committed_out = _open_commitments(db, facility_id, medicine_id)
     raw = calculate_stock_position(
         current,
         Decimal(policy.safety_stock),
         forecast_demand,
-        incoming_stock=incoming,
+        incoming_stock=incoming_total,
         committed_in=committed_in,
         committed_out=committed_out,
+        lowest_projected=risk.minimum_projected_stock,
     )
     return FacilityStockPosition(
         facility_id=facility_id,
@@ -368,7 +388,7 @@ def generate_recommendation(
         "destination_has_policy": True,
         "source_has_forecast": True,
         "destination_has_forecast": True,
-        "source_keeps_safety_stock": source_position.projected_end_inventory - quantity >= source_position.safety_stock,
+        "source_keeps_safety_stock": quantity <= source_position.available_surplus,
         "quantity_within_destination_need": quantity <= destination_position.calculated_shortage,
         "source_not_destination": source_position.facility_id != destination_facility_id,
     }

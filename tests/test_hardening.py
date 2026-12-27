@@ -131,7 +131,7 @@ def test_features_and_all_holdout_predictions_exclude_current_and_future_targets
 
 def test_stable_scenario_checksum_ignores_random_ids_but_detects_changed_inputs():
     params = {'facility_id':str(uuid4()),'medicine_id':str(uuid4()),'demand_adjustment_pct':10}
-    context = {'version':'scenario-1.0','medicine_code':'KEML-PARA','destination':{
+    context = {'version':'scenario-1.1','medicine_code':'KEML-PARA','destination':{
         'facility_id':str(uuid4()),'facility_code':'13080','forecast_run_id':str(uuid4()),'stock':'5'}}
     expected = reproducibility_fingerprint(params, context)
     params['facility_id'] = str(uuid4())

@@ -404,6 +404,7 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
                   </div>
                 </div>
               </div>
+              <p className="text-xs text-slate-500">Based on the lowest projected stock in the planning period; end stock can be higher.</p>
 
               {/* Recommended Quantity Highlight */}
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-500/50 flex items-center justify-between">

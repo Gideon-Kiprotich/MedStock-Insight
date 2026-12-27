@@ -1,118 +1,21 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
 
-from app.db.base import Base
 from app.models.core import (
     Facility,
-    FacilityMedicinePolicy,
-    ForecastModelCode,
-    ForecastPoint,
-    ForecastRun,
-    ForecastRunStatus,
-    InventoryBalance,
-    Medicine,
-    MLModelVersion,
     RedistributionRecommendation,
     RedistributionRecommendationStatus,
     RedistributionTransfer,
     RedistributionTransferStatus,
-    Role,
-    RoleCode,
-    User,
 )
 from app.schemas.transfers import TransferCreate
 from app.services.redistribution import decide_recommendation, generate_recommendation
 from app.services.transfer import cancel_transfer, create_transfer, dispatch_transfer
-
-HORIZON = 14
-
-
-def _add_forecast(db: Session, model: MLModelVersion, facility: Facility, medicine: Medicine) -> None:
-    start = date.today()
-    run = ForecastRun(
-        facility_id=facility.id,
-        medicine_id=medicine.id,
-        model_version_id=model.id,
-        forecast_start_date=start,
-        horizon_days=HORIZON,
-        training_start_date=start - timedelta(days=30),
-        training_end_date=start - timedelta(days=1),
-        data_points_used=30,
-        status=ForecastRunStatus.COMPLETED,
-    )
-    db.add(run)
-    db.flush()
-    db.add_all(
-        ForecastPoint(
-            forecast_run_id=run.id,
-            target_date=start + timedelta(days=offset),
-            predicted_demand=Decimal("1.00"),
-        )
-        for offset in range(HORIZON)
-    )
-
-
-@pytest.fixture
-def env():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        role = Role(code=RoleCode.SUPPLY_CHAIN_MANAGER, name="Supply Chain Manager")
-        actor = User(
-            email="manager@test.example",
-            full_name="Synthetic Manager",
-            password_hash="not-a-real-hash",
-            role=role,
-        )
-        donor = Facility(code="DONOR", name="Donor", transfer_eligible=True)
-        destination = Facility(code="DEST-1", name="Destination One", transfer_eligible=True)
-        second_destination = Facility(code="DEST-2", name="Destination Two", transfer_eligible=True)
-        upstream = Facility(code="UPSTREAM", name="Upstream", transfer_eligible=True)
-        medicine = Medicine(code="PARA", generic_name="Paracetamol", unit_of_measure="unit")
-        model = MLModelVersion(
-            code=ForecastModelCode.MOVING_AVERAGE_7D,
-            name="Moving Average",
-            algorithm="Moving Average",
-            version="1.0",
-        )
-        db.add_all([role, actor, donor, destination, second_destination, upstream, medicine, model])
-        db.flush()
-
-        facilities = [donor, destination, second_destination, upstream]
-        for facility in facilities:
-            db.add(
-                FacilityMedicinePolicy(
-                    facility_id=facility.id,
-                    medicine_id=medicine.id,
-                    safety_stock=Decimal("10.00"),
-                    reorder_point=Decimal("0.00"),
-                    lead_time_days=0,
-                )
-            )
-            db.add(
-                InventoryBalance(
-                    facility_id=facility.id,
-                    medicine_id=medicine.id,
-                    quantity_on_hand=Decimal("54.00") if facility is donor else Decimal("0.00"),
-                )
-            )
-            _add_forecast(db, model, facility, medicine)
-        db.commit()
-        yield SimpleNamespace(
-            db=db,
-            actor=actor,
-            donor=donor,
-            destination=destination,
-            second_destination=second_destination,
-            upstream=upstream,
-            medicine=medicine,
-        )
+from tests.redistribution_support import HORIZON
+from tests.redistribution_support import env as _env  # noqa: F401
 
 
 def _generate(env, destination: Facility) -> RedistributionRecommendation:
