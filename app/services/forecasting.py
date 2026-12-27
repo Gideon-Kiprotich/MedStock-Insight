@@ -37,6 +37,7 @@ class ForecastResult:
 
 
 ANALYTICS_EXCLUDED_REFERENCE_PREFIX = "QA-"
+MAX_DATA_AGE_DAYS = 7
 
 
 def analysis_transaction_filter() -> ColumnElement[bool]:
@@ -210,8 +211,34 @@ def generate_forecast(
         raise HTTPException(status_code=400, detail=f"Forecast model {model_code} is not configured")
 
     today = as_of or date.today()
-    start_date = today - timedelta(days=lookback_days - 1)
-    daily = build_daily_consumption(db, facility_id, medicine_id, start_date, today)
+    latest = db.scalar(
+        select(InventoryTransaction.transaction_date)
+        .where(
+            InventoryTransaction.facility_id == facility_id,
+            InventoryTransaction.medicine_id == medicine_id,
+            InventoryTransaction.transaction_date <= today,
+            analysis_transaction_filter(),
+        )
+        .order_by(InventoryTransaction.transaction_date.desc())
+        .limit(1)
+    )
+    if latest is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Insufficient consumption history: at least 7 non-zero consumption days are required",
+        )
+    if (today - latest).days > MAX_DATA_AGE_DAYS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Stock records are out of date: the latest record is {latest.isoformat()}. "
+                f"Forecasts need a record within the last {MAX_DATA_AGE_DAYS} days."
+            ),
+        )
+
+    end = min(latest, today - timedelta(days=1))
+    start_date = end - timedelta(days=lookback_days - 1)
+    daily = build_daily_consumption(db, facility_id, medicine_id, start_date, end)
     values = [value for _, value in daily]
 
     if sum(1 for value in values if value > 0) < 7:
@@ -223,8 +250,9 @@ def generate_forecast(
     if model_code == ForecastModelCode.RANDOM_FOREST and len(values) < 28:
         raise HTTPException(status_code=422, detail="RANDOM_FOREST requires at least 28 daily observations")
 
+    gap = (today - end).days
     try:
-        result = _forecast_result(values, model_code, horizon_days, start_date)
+        result = _forecast_result(values, model_code, horizon_days + gap, start_date)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -239,7 +267,7 @@ def generate_forecast(
         forecast_start_date=forecast_start,
         horizon_days=horizon_days,
         training_start_date=start_date,
-        training_end_date=today,
+        training_end_date=end,
         data_points_used=len(values),
         mae=Decimal(str(round(evaluation.mae, 4))) if evaluation else None,
         status=ForecastRunStatus.COMPLETED,
@@ -247,7 +275,7 @@ def generate_forecast(
     db.add(run)
     db.flush()
 
-    for offset, (target_date, predicted, lower, upper) in enumerate(result.predictions, start=1):
+    for offset, (_, predicted, lower, upper) in enumerate(result.predictions[gap:], start=1):
         actual_date = forecast_start + timedelta(days=offset - 1)
         db.add(
             ForecastPoint(
