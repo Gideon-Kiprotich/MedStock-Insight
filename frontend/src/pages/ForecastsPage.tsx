@@ -251,6 +251,11 @@ export const ForecastsPage: React.FC = () => {
                   <p className="text-xs text-slate-500 mt-0.5">
                     Facility: <strong className="text-slate-900">{getFacilityName(selectedRun.run.facility_id)}</strong> • Generated: {new Date(selectedRun.run.generated_at).toLocaleString()}
                   </p>
+                  {(selectedRun.run.stockout_days_corrected ?? 0) > 0 && (
+                    <p className="text-xs font-medium text-amber-700 mt-1">
+                      {selectedRun.run.stockout_days_corrected} stockout days adjusted in training data
+                    </p>
+                  )}
                 </div>
                 <DataBadge type="PREDICTED" label="FORECAST POINTS" />
               </div>

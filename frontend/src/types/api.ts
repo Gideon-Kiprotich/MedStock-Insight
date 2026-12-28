@@ -181,6 +181,7 @@ export interface ForecastRun {
   forecast_start_date: string;
   horizon_days: number;
   mae?: number;
+  stockout_days_corrected?: number | null;
   status: string;
 }
 

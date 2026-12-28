@@ -28,7 +28,7 @@ from app.models.core import (
 from app.services.experiments import capture_position, position_result, save_experiment, serialize
 from app.services.forecasting import (
     analysis_transaction_filter,
-    build_daily_consumption,
+    build_demand_series,
     evaluate_series,
 )
 
@@ -82,8 +82,8 @@ def evaluate_network(
     pairs = sorted(pairs, key=lambda p: (facilities[p[0]].code, medicines[p[1]].code))
     rows, inputs = [], []
     for f, m, first, last in pairs:
-        daily = build_daily_consumption(db, f, m, max(first, start), min(last, end))
-        values = [v for _, v in daily]
+        series = build_demand_series(db, f, m, max(first, start), min(last, end))
+        dates, values, censored = series.dates, series.values, series.censored
         facility, medicine = facilities[f], medicines[m]
         inputs.append(
             {
@@ -91,12 +91,13 @@ def evaluate_network(
                 "medicine_id": str(m),
                 "facility_code": facility.code,
                 "medicine_code": medicine.code,
-                "start": daily[0][0].isoformat(),
+                "start": dates[0].isoformat(),
                 "values": values,
+                "censored": censored,
             }
         )
         for model in (ForecastModelCode.MOVING_AVERAGE_7D, ForecastModelCode.RANDOM_FOREST):
-            result = evaluate_series(values, model, daily[0][0])
+            result = evaluate_series(values, model, dates[0], censored)
             errors = [a - p for a, p in zip(result.actual, result.predicted)] if result else []
             rows.append(
                 {
@@ -106,10 +107,10 @@ def evaluate_network(
                     "medicine_name": f"{medicine.generic_name} {medicine.strength or ''} {medicine.dosage_form or ''}",
                     "model": model.value,
                     "status": "MEASURED" if result else "INSUFFICIENT_DATA",
-                    "training_start": daily[0][0].isoformat(),
-                    "training_end": daily[-15][0].isoformat() if result else None,
-                    "holdout_start": daily[-14][0].isoformat() if result else None,
-                    "holdout_end": daily[-1][0].isoformat() if result else None,
+                    "training_start": dates[0].isoformat(),
+                    "training_end": dates[-15].isoformat() if result else None,
+                    "holdout_start": dates[-14].isoformat() if result else None,
+                    "holdout_end": dates[-1].isoformat() if result else None,
                     "training_observations": result.training_observations if result else 0,
                     "observations": result.observations if result else 0,
                     "mae": result.mae if result else None,
@@ -136,11 +137,11 @@ def evaluate_network(
         "by_medicine": grouped("medicine_id", "medicine_name"),
         "results": rows,
         "series_count": len(pairs),
-        "methodology": "Final 14 days, fixed temporal training, one-step predictions using only earlier actuals. Pooled MAE and RMSE weight observations; WAPE pools absolute error / absolute recorded consumption. Units differ across medicines; no model ranking or generalized accuracy claim.",
+        "methodology": "Final 14 days, fixed temporal training, one-step predictions using only earlier actuals. Censored stockout days are estimated from prior uncensored days, provide lag history, and are excluded from scoring. Pooled MAE and RMSE weight observations; WAPE pools absolute error / absolute recorded consumption. Units differ across medicines; no model ranking or generalized accuracy claim.",
         "data_note": "SYNTHETIC OPERATIONAL DATA — recorded consumption is constrained by simulated stock availability, not unconstrained demand.",
     }
     context = {
-        "version": "evaluation-1.0",
+        "version": "evaluation-1.1",
         "scikit_learn_version": sklearn.__version__,
         "inputs": inputs,
         "random_state": 42,

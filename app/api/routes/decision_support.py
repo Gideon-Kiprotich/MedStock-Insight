@@ -30,7 +30,7 @@ from app.services.forecasting import (
     HOLDOUT_DAYS,
     MIN_TRAIN_DAYS,
     analysis_transaction_filter,
-    build_daily_consumption,
+    build_demand_series,
     evaluate_series,
 )
 from app.services.redistribution import get_surplus_candidates
@@ -83,11 +83,12 @@ def forecast_evaluation(
         # A missing leading/trailing interval is unknown, not observed zero demand.
         series_start = max(start, first)
         series_end = min(end, last)
-        daily = build_daily_consumption(db, pair_facility, pair_medicine, series_start, series_end)
-        values = [amount for _, amount in daily]
+        series = build_demand_series(db, pair_facility, pair_medicine, series_start, series_end)
+        values = series.values
+        censored = series.censored
         measured = False
         for model in (ForecastModelCode.MOVING_AVERAGE_7D, ForecastModelCode.RANDOM_FOREST):
-            result = evaluate_series(values, model, series_start)
+            result = evaluate_series(values, model, series_start, censored)
             if result:
                 measured = True
             rows.append({
@@ -113,6 +114,7 @@ def forecast_evaluation(
     return {
         "start_date": start, "end_date": end, "evaluated_series": evaluated_series, "offset": offset, "limit": limit,
         "methodology": "Fixed final 14-day temporal holdout; one-step predictions use only earlier actual demand. "
+                       "Censored stockout days are estimated from prior uncensored days, provide lag history, and are excluded from scoring. "
                        "Random Forest is fitted on training data only. WAPE is omitted when actual demand sums to zero.",
         "data_note": "Evaluation reflects recorded consumption, which is synthetic in the demonstration environment; "
                      "it does not establish future or clinical accuracy.",
