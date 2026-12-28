@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { ScenarioAnalysisPage } from '../pages/ScenarioAnalysisPage';
+import { AuthProvider } from '../context/AuthContext';
 import { AggregateEvaluationPanel } from '../components/common/AggregateEvaluationPanel';
 import { api } from '../api/client';
 
@@ -17,13 +18,13 @@ async function selectInputs() {
 beforeEach(()=>{cleanup();vi.resetAllMocks();vi.mocked(api.getFacilities).mockResolvedValue({data:[{id:'f',name:'Mbagathi'}]} as never);vi.mocked(api.getMedicines).mockResolvedValue({data:[{id:'m',generic_name:'Paracetamol',strength:'500 mg',dosage_form:'Tablet'}]} as never);});
 describe('Phase 10 scenario analysis',()=>{
   it('shows controls loading and disables incomplete submissions',async()=>{
-    render(<ScenarioAnalysisPage/>);expect(screen.getByRole('status')).toHaveTextContent('Loading scenario controls');
+    render(<ScenarioAnalysisPage/>, { wrapper: AuthProvider });expect(screen.getByRole('status')).toHaveTextContent('Loading scenario controls');
     await screen.findByRole('combobox',{name:'Facility'});expect(screen.getByRole('button',{name:'Apply scenario'})).toBeDisabled();
     expect(screen.getByText('SIMULATION — NOT LIVE INVENTORY')).toBeInTheDocument();
   });
   it('sends selected assumptions and renders baseline, scenario, classifications and metadata',async()=>{
     vi.mocked(api.simulateScenario).mockResolvedValue(result as never);
-    render(<ScenarioAnalysisPage/>);await selectInputs();
+    render(<ScenarioAnalysisPage/>, { wrapper: AuthProvider });await selectInputs();
     fireEvent.change(screen.getByLabelText('Demand adjustment'),{target:{value:'30'}});
     fireEvent.change(screen.getByLabelText('Inventory adjustment'),{target:{value:'-30'}});
     fireEvent.change(screen.getByLabelText('Delivery delay'),{target:{value:'7'}});
@@ -40,25 +41,25 @@ describe('Phase 10 scenario analysis',()=>{
   it('shows pending calculation and prevents duplicate submissions',async()=>{
     let finish!: (value: never)=>void;
     vi.mocked(api.simulateScenario).mockReturnValue(new Promise(resolve=>{finish=resolve;}));
-    render(<ScenarioAnalysisPage/>);await selectInputs();fireEvent.click(screen.getByText('Apply scenario'));
+    render(<ScenarioAnalysisPage/>, { wrapper: AuthProvider });await selectInputs();fireEvent.click(screen.getByText('Apply scenario'));
     expect(screen.getByRole('status')).toHaveTextContent('Calculating baseline and scenario');
     expect(screen.getByRole('button',{name:'Calculating…'})).toBeDisabled();finish(result as never);
     await screen.findByText('Baseline versus scenario');
   });
   it('renders backend validation errors without inventing results',async()=>{
     vi.mocked(api.simulateScenario).mockRejectedValue(new Error('Forecast is stale. Generate a current forecast first.'));
-    render(<ScenarioAnalysisPage/>);await selectInputs();fireEvent.click(screen.getByText('Apply scenario'));
+    render(<ScenarioAnalysisPage/>, { wrapper: AuthProvider });await selectInputs();fireEvent.click(screen.getByText('Apply scenario'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Forecast is stale');
     expect(screen.queryByText('Baseline versus scenario')).not.toBeInTheDocument();
   });
   it('replays saved inputs through the backend',async()=>{
     vi.mocked(api.simulateScenario).mockResolvedValue(result as never);vi.mocked(api.replayScenario).mockResolvedValue(result as never);
-    render(<ScenarioAnalysisPage/>);await selectInputs();fireEvent.click(screen.getByText('Apply scenario'));
+    render(<ScenarioAnalysisPage/>, { wrapper: AuthProvider });await selectInputs();fireEvent.click(screen.getByText('Apply scenario'));
     fireEvent.click(await screen.findByText('Replay saved inputs'));await waitFor(()=>expect(api.replayScenario).toHaveBeenCalledWith('scenario-1'));
   });
   it('shows directory loading failures',async()=>{
     vi.mocked(api.getFacilities).mockRejectedValue(new Error('Directory unavailable'));
-    render(<ScenarioAnalysisPage/>);expect(await screen.findByRole('alert')).toHaveTextContent('Directory unavailable');
+    render(<ScenarioAnalysisPage/>, { wrapper: AuthProvider });expect(await screen.findByRole('alert')).toHaveTextContent('Directory unavailable');
   });
 });
 describe('Aggregate evaluation',()=>{

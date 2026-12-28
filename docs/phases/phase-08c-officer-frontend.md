@@ -16,15 +16,15 @@ calls now return 403.
 - Officers get neither ForecastEvaluationPanel nor AggregateEvaluationPanel on
   Forecasts. Dashboard skips aggregate evaluation and hides "Forecasting
   performance" and the Decision Analytics shortcut.
-- `useAuth` returns anonymous session outside `AuthProvider` so existing
-  standalone page tests stay safe; authenticated behaviour is unchanged.
+- Standalone page tests for Dashboard, Stockout Risk and Scenario Analysis now
+  use `AuthProvider`; `useAuth` keeps its provider guard unchanged.
 - No backend, API client, schema, styling or non-scoped page changes.
 ## Files
 - `frontend/src/utils/access.ts`, `frontend/src/App.tsx`
-- `frontend/src/components/layout/Sidebar.tsx`, `context/AuthContext.tsx`
+- `frontend/src/components/layout/Sidebar.tsx`
 - `frontend/src/pages/` (`Inventory`, `Forecasts`, `StockoutRisk`,
   `ScenarioAnalysis`, `MedicineDetail`, `Dashboard`, `ConsumptionLog`)
-- `frontend/src/test/officer-access.test.tsx`, this phase document
+- `frontend/src/test/officer-access.test.tsx`, existing page tests, this phase document
 ## Tests
 Added 7 tests for officer/manager facility selectors, officer/manager/admin
 sidebars, and officer Forecasts/Dashboard evaluation calls. Before the fix:
