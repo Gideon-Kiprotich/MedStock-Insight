@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import ensure_facility_access, get_current_user
+from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.core import (
     Facility,
@@ -24,6 +24,7 @@ from app.models.core import (
     RoleCode,
     User,
 )
+from app.services.access import ensure_facility_access, ensure_facility_participation
 from app.services.forecasting import (
     FEATURE_NAMES,
     HOLDOUT_DAYS,
@@ -40,7 +41,12 @@ router = APIRouter(tags=["Decision Support"])
 @router.get("/forecast-evaluation")
 def forecast_evaluation(
     db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    _: Annotated[
+        User,
+        Depends(
+            require_roles(RoleCode.ADMINISTRATOR, RoleCode.SUPPLY_CHAIN_MANAGER)
+        ),
+    ],
     facility_id: UUID | None = None,
     medicine_id: UUID | None = None,
     start_date: date | None = None,
@@ -202,11 +208,17 @@ def risk_explanation(
 @router.get("/redistributions/recommendations/{recommendation_id}/explanation")
 def recommendation_explanation(
     recommendation_id: UUID, db: Annotated[Session, Depends(get_db)],
-    _: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     rec = db.get(RedistributionRecommendation, recommendation_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Redistribution recommendation not found")
+    ensure_facility_participation(
+        current_user,
+        rec.source_facility_id,
+        rec.destination_facility_id,
+        "Redistribution recommendation not found",
+    )
     source, destination, medicine = (
         db.get(Facility, rec.source_facility_id),
         db.get(Facility, rec.destination_facility_id),

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import ensure_facility_access, get_current_user, require_roles, scoped_facility_id
+from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.core import ForecastPoint, ForecastRun, RoleCode, User
 from app.schemas.common import CollectionResponse, Pagination
@@ -15,6 +15,7 @@ from app.schemas.forecasts import (
     ForecastRunResponse,
     ForecastSummaryResponse,
 )
+from app.services.access import ensure_facility_access, scoped_facility_id
 from app.services.forecasting import generate_forecast
 from app.services.system_settings import get_forecast_default_horizon
 

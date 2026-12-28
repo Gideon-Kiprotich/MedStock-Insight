@@ -9,8 +9,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.core import AnalyticalExperiment, RoleCode, User
+from app.services.access import ensure_facility_access, scoped_facility_id
 from app.services.analytics import evaluate_network, latest_evaluation, operational_summary
-from app.services.experiments import ScenarioParameters, create_scenario, serialize, simulate
+from app.services.experiments import (
+    ScenarioParameters,
+    create_scenario,
+    redact_scenario_response,
+    serialize,
+    simulate,
+)
 
 router = APIRouter(tags=["Decision Analytics"])
 DB = Annotated[Session, Depends(get_db)]
@@ -37,15 +44,26 @@ class EvaluationParameters(BaseModel):
 
 @router.post("/scenarios")
 def scenario_create(params: ScenarioParameters, db: DB, actor: Actor):
-    return create_scenario(db, params, actor.id)
+    scoped_facility_id(actor, params.facility_id)
+    response = create_scenario(db, params, actor.id)
+    if actor.role.code == RoleCode.INVENTORY_OFFICER:
+        return redact_scenario_response(response)
+    return response
 
 
 @router.get("/scenarios/{scenario_id}")
-def scenario_replay(scenario_id: UUID, db: DB, _: Actor):
+def scenario_replay(scenario_id: UUID, db: DB, current_user: Actor):
     record = db.get(AnalyticalExperiment, scenario_id)
     if not record or record.kind != "SCENARIO":
         raise HTTPException(404, "Scenario not found")
-    return {**serialize(record), **simulate(record.context, record.parameters)}
+    facility_value = record.parameters.get("facility_id") or record.context["destination"][
+        "facility_id"
+    ]
+    ensure_facility_access(current_user, UUID(str(facility_value)), "Scenario not found")
+    response = {**serialize(record), **simulate(record.context, record.parameters)}
+    if current_user.role.code == RoleCode.INVENTORY_OFFICER:
+        return redact_scenario_response(response)
+    return response
 
 
 @router.post("/forecast-evaluation/experiments")
@@ -57,10 +75,10 @@ def evaluation_create(params: EvaluationParameters, db: DB, actor: Evaluator):
 
 
 @router.get("/forecast-evaluation/aggregate")
-def evaluation_latest(db: DB, _: Actor):
+def evaluation_latest(db: DB, _: Evaluator):
     return latest_evaluation(db)
 
 
 @router.get("/decision-analytics")
-def analytics(db: DB, _: Actor):
+def analytics(db: DB, _: Evaluator):
     return operational_summary(db)

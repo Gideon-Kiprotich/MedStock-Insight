@@ -13,6 +13,7 @@ from app.models.core import (
     User,
 )
 from app.schemas.dashboard import DashboardResponse
+from app.services.access import scoped_facility_id
 from app.services.dashboard import get_dashboard_read_model
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
@@ -40,6 +41,7 @@ def get_dashboard(
         default=None, description="Filter redistribution queue by status"
     ),
 ) -> DashboardResponse:
+    facility_id = scoped_facility_id(current_user, facility_id)
     return get_dashboard_read_model(
         db=db,
         facility_id=facility_id,

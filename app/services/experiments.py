@@ -1,5 +1,6 @@
 """Isolated, replayable experiments using existing stock and risk calculations."""
 
+import copy
 import hashlib
 import json
 from datetime import date, timedelta, timezone
@@ -262,6 +263,31 @@ def serialize(record: AnalyticalExperiment) -> dict:
         "context": record.context,
         **record.result,
     }
+
+
+def redact_scenario_response(payload: dict) -> dict:
+    redacted = copy.deepcopy(payload)
+    context = redacted.get("context")
+    if isinstance(context, dict):
+        context["donors"] = []
+        context["excluded_donors"] = []
+    for key in ("baseline", "scenario"):
+        result = redacted.get(key)
+        if isinstance(result, dict):
+            result["feasible_donor"] = None
+            result["feasible_donor_id"] = None
+            result["redistribution_feasible"] = False
+            result["recommended_quantity"] = 0
+    differences = redacted.get("differences")
+    if isinstance(differences, dict):
+        differences["recommended_quantity"] = 0
+        differences["feasible_donor"] = "Unchanged"
+    explanations = redacted.get("explanations")
+    if isinstance(explanations, list):
+        explanations.append("Donor suggestions are not shown to Inventory Officers.")
+    else:
+        redacted["explanations"] = ["Donor suggestions are not shown to Inventory Officers."]
+    return redacted
 
 
 def create_scenario(db: Session, params: ScenarioParameters, user_id: UUID | None = None) -> dict:

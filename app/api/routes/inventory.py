@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_roles, scoped_facility_id
+from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.core import InventoryBalance, InventoryTransaction, RoleCode, User
 from app.schemas.common import CollectionResponse, Pagination
@@ -14,6 +14,7 @@ from app.schemas.inventory import (
     InventoryTransactionCreate,
     InventoryTransactionResponse,
 )
+from app.services.access import scoped_facility_id
 from app.services.inventory import record_inventory_transaction
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
