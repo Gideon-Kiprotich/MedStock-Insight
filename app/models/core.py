@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -367,7 +367,21 @@ class RiskAssessment(Base):
     incoming_stock_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     forecast_horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
     calculation_version: Mapped[str] = mapped_column(String(50), nullable=False)
+    lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    @property
+    def order_by_date(self) -> date | None:
+        if self.lead_time_days is None or self.projected_breach_date is None:
+            return None
+        return self.projected_breach_date - timedelta(days=self.lead_time_days)
+
+    @property
+    def order_too_late(self) -> bool | None:
+        if self.lead_time_days is None:
+            return None
+        if self.days_to_breach is None:
+            return False
+        return self.days_to_breach < self.lead_time_days
 
 
 class RedistributionRecommendation(Base):

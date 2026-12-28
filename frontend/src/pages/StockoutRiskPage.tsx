@@ -72,6 +72,16 @@ export const StockoutRiskPage: React.FC = () => {
     }
   };
 
+  const renderOrderTiming = (item: { order_by_date?: string | null; order_too_late?: boolean | null }) => {
+    if (item.order_too_late === true) {
+      return <span className="px-2.5 py-1 rounded text-xs font-bold bg-red-50 text-red-700 border border-red-500/50">Too late to order</span>;
+    }
+    if (item.order_by_date) {
+      return <span className="px-2.5 py-1 rounded text-xs font-bold bg-amber-50 text-amber-700 border border-amber-500/50">Order by {item.order_by_date}</span>;
+    }
+    return null;
+  };
+
   return (
     <div className="p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -137,6 +147,7 @@ export const StockoutRiskPage: React.FC = () => {
                 <th className="py-3 px-4">Current Stock</th>
                 <th className="py-3 px-4">Safety Stock</th>
                 <th className="py-3 px-4">Days to Breach</th>
+                <th className="py-3 px-4">Order Timing</th>
                 <th className="py-3 px-4">Projected Stockout Date</th>
                 <th className="py-3 px-4">Classification</th>
               </tr>
@@ -162,6 +173,7 @@ export const StockoutRiskPage: React.FC = () => {
                   <td className="py-3 px-4 font-bold text-amber-700">
                     {item.days_to_breach !== undefined && item.days_to_breach !== null ? `${item.days_to_breach} days` : 'No breach in horizon'}
                   </td>
+                  <td className="py-3 px-4">{renderOrderTiming(item)}</td>
                   <td className="py-3 px-4 text-slate-500">{item.projected_stockout_date || 'N/A'}</td>
                   <td className="py-3 px-4"><DataBadge type="PREDICTED" /></td>
                 </tr>
@@ -183,6 +195,14 @@ export const StockoutRiskPage: React.FC = () => {
               <p>Projected stockout: <strong>{explanation.projected_stockout_date ?? 'Not projected'}</strong></p>
               <p>Risk: <strong>{explanation.risk_level}</strong></p>
               <p>Confirmed incoming: <strong>{explanation.confirmed_incoming_quantity} units</strong></p>
+              {explanation.lead_time_days !== undefined && explanation.lead_time_days !== null && (
+                <p>Lead time: <strong>{explanation.lead_time_days} days</strong></p>
+              )}
+              {explanation.order_too_late === true ? (
+                <p>Order timing: <strong>Too late to order</strong></p>
+              ) : explanation.order_by_date ? (
+                <p>Order timing: <strong>Order by {explanation.order_by_date}</strong></p>
+              ) : null}
             </div>
             <div className="border-t border-slate-200 pt-3 space-y-2 text-xs text-slate-700">
               <p><strong>Current situation:</strong> {explanation.current_stock} units on hand against {explanation.safety_stock} safety stock.</p>

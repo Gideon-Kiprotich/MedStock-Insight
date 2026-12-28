@@ -24,7 +24,7 @@ from app.models.core import (
     RiskLevel,
 )
 
-CALCULATION_VERSION = "1.0"
+CALCULATION_VERSION = "1.1"
 CRITICAL_BREACH_DAYS = 5
 HIGH_BREACH_DAYS = 10
 MEDIUM_BREACH_DAYS = 15
@@ -239,6 +239,7 @@ def generate_risk_assessment(
         incoming_stock_quantity=calculation.incoming_stock_quantity,
         forecast_horizon_days=run.horizon_days,
         calculation_version=CALCULATION_VERSION,
+        lead_time_days=policy.lead_time_days,
     )
     db.add(assessment)
     db.commit()

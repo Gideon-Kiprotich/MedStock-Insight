@@ -104,6 +104,7 @@ def get_dashboard_read_model(
     high_count = 0
     medium_count = 0
     low_count = 0
+    order_too_late_count = 0
     health_totals = {"healthy": 0, "at_risk": 0, "stockout": 0}
     facility_health: dict[UUID, dict[str, int]] = {}
 
@@ -117,6 +118,8 @@ def get_dashboard_read_model(
             medium_count += 1
         elif risk.risk_level == RiskLevel.LOW:
             low_count += 1
+        if risk.order_too_late is True:
+            order_too_late_count += 1
 
         category = _classify_inventory_health(
             risk.currently_out_of_stock,
@@ -141,6 +144,9 @@ def get_dashboard_read_model(
                 safety_stock=Decimal(risk.safety_stock),
                 days_until_breach=risk.days_to_breach,
                 projected_stockout_date=risk.projected_stockout_date,
+                lead_time_days=risk.lead_time_days,
+                order_by_date=risk.order_by_date,
+                order_too_late=risk.order_too_late,
                 risk_level=risk.risk_level,
                 forecast_run_id=risk.forecast_run_id,
                 assessed_at=risk.assessed_at,
@@ -170,11 +176,13 @@ def get_dashboard_read_model(
         not_assessed_query = not_assessed_query.where(InventoryBalance.medicine_id == medicine_id)
     not_assessed_count = db.scalar(not_assessed_query) or 0
 
-    # Sort risk items deterministically by urgency (CRITICAL -> HIGH -> MEDIUM -> LOW), then days_to_breach asc
+    # Sort risk items deterministically by urgency (CRITICAL -> HIGH -> MEDIUM -> LOW),
+    # then too-late-to-order items first, then days_to_breach asc.
     level_order = {RiskLevel.CRITICAL: 0, RiskLevel.HIGH: 1, RiskLevel.MEDIUM: 2, RiskLevel.LOW: 3}
     risk_items.sort(
         key=lambda r: (
             level_order.get(r.risk_level, 99),
+            0 if r.order_too_late is True else 1,
             r.days_until_breach if r.days_until_breach is not None else 9999,
             r.facility_code,
             r.medicine_code,
@@ -335,6 +343,7 @@ def get_dashboard_read_model(
         high_risk_count=high_count,
         medium_risk_count=medium_count,
         low_risk_count=low_count,
+        order_too_late_count=order_too_late_count,
         pending_redistribution_count=pending_count,
         in_transit_transfer_count=in_transit_count,
         inventory_health=DashboardInventoryHealth(

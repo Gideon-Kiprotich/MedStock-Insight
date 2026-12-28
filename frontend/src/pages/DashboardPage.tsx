@@ -95,6 +95,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     }
   };
 
+  const renderOrderTiming = (item: { order_by_date?: string | null; order_too_late?: boolean | null }) => {
+    if (item.order_too_late === true) {
+      return <span className="px-2 py-0.5 rounded text-xs font-bold bg-red-50 text-red-700 border border-red-500/50">Too late to order</span>;
+    }
+    if (item.order_by_date) {
+      return <span className="px-2 py-0.5 rounded text-xs font-bold bg-amber-50 text-amber-700 border border-amber-500/50">Order by {item.order_by_date}</span>;
+    }
+    return null;
+  };
+
   return (
     <div className="p-8 space-y-8">
       {/* Header */}
@@ -138,7 +148,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             </span>
           </div>
           <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-slate-500">Active Stockouts: {summary.active_stockouts}</span>
+            <span className="text-slate-500">
+              {`Active Stockouts: ${summary.active_stockouts} · Too late to order: ${summary.order_too_late_count ?? 0}`}
+            </span>
             <DataBadge type="DERIVED" label="DERIVED / RISK" />
           </div>
         </div>
@@ -228,7 +240,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-base font-bold text-slate-900">Priority Stockout Risk Worklist</h3>
-            <p className="text-xs text-slate-500">Ordered by breach urgency and risk level</p>
+            <p className="text-xs text-slate-500">Ordered by risk level, too-late-to-order first, then breach urgency</p>
           </div>
           <button
             onClick={() => onNavigate('risk')}
@@ -253,6 +265,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                   <th className="py-3 px-4">Current Stock</th>
                   <th className="py-3 px-4">Safety Stock</th>
                   <th className="py-3 px-4">Days to Breach</th>
+                  <th className="py-3 px-4">Order Timing</th>
                   <th className="py-3 px-4">Projected Stockout</th>
                   <th className="py-3 px-4">Classification</th>
                 </tr>
@@ -270,6 +283,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                         ? `${item.days_until_breach} days`
                         : item.current_stock <= 0 ? 'Active stockout' : 'No breach projected'}
                     </td>
+                    <td className="py-3 px-4">{renderOrderTiming(item)}</td>
                     <td className="py-3 px-4 text-slate-500">{item.projected_stockout_date || 'N/A'}</td>
                     <td className="py-3 px-4">
                       <DataBadge type={item.data_classification} />
