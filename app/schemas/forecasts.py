@@ -37,6 +37,7 @@ class ForecastRunResponse(ORMModel):
     training_end_date: date
     data_points_used: int
     mae: Decimal | None
+    stockout_days_corrected: int | None
     status: ForecastRunStatus
     error_message: str | None
 

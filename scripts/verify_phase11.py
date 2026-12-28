@@ -73,7 +73,8 @@ def evidence(url):
         for item in evaluation['context']['inputs']:
             from datetime import date
             for model in ForecastModelCode:
-                measured=evaluate_series(item['values'],model,date.fromisoformat(item['start']))
+                measured=evaluate_series(item['values'],model,date.fromisoformat(item['start']),
+                                         item.get('censored'))
                 if measured:
                     errors=[a-p for a,p in zip(measured.actual,measured.predicted)]
                     computed.append({'model':model.value,'status':'MEASURED','observations':len(errors),

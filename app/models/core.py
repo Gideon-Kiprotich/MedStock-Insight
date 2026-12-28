@@ -280,6 +280,7 @@ class ForecastRun(Base):
     training_end_date: Mapped[date] = mapped_column(Date, nullable=False)
     data_points_used: Mapped[int] = mapped_column(Integer, nullable=False)
     mae: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    stockout_days_corrected: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[ForecastRunStatus] = mapped_column(
         SAEnum(ForecastRunStatus, name="forecast_run_status"), nullable=False
     )
