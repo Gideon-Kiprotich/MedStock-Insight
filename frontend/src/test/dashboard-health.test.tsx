@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { DashboardPage } from '../pages/DashboardPage';
+import { AuthProvider } from '../context/AuthContext';
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({
@@ -46,7 +47,7 @@ afterEach(() => cleanup());
 
 describe('Dashboard inventory health card', () => {
   it('shows assessed and not assessed pair counts', async () => {
-    render(<DashboardPage onNavigate={vi.fn()} />);
+    render(<DashboardPage onNavigate={vi.fn()} />, { wrapper: AuthProvider });
 
     expect(await screen.findByText('4 pairs assessed, 235 not assessed')).toBeInTheDocument();
   });

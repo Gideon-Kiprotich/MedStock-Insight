@@ -11,6 +11,8 @@ import type {
   ForecastPoint,
 } from '../types/api';
 import { DataBadge } from '../components/common/DataBadge';
+import { useAuth } from '../context/AuthContext';
+import { scopeFacilities } from '../utils/access';
 import { ArrowLeft, CheckCircle2, Sparkles, Building2 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -29,6 +31,7 @@ interface MedicineDetailPageProps {
 }
 
 export const MedicineDetailPage: React.FC<MedicineDetailPageProps> = ({ medicineId, onBack }) => {
+  const { user } = useAuth();
   const [medicine, setMedicine] = useState<Medicine | null>(null);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [selectedFacilityId, setSelectedFacilityId] = useState<string>('');
@@ -45,9 +48,10 @@ export const MedicineDetailPage: React.FC<MedicineDetailPageProps> = ({ medicine
       setError(null);
       try {
         const [medRes, facRes] = await Promise.all([api.getMedicine(medicineId), api.getFacilities()]);
+        const scopedFacilities = scopeFacilities(user, facRes.data);
         setMedicine(medRes);
-        setFacilities(facRes.data);
-        if (facRes.data.length > 0) setSelectedFacilityId((facRes.data.find((f) => f.transfer_eligible) || facRes.data[0]).id);
+        setFacilities(scopedFacilities);
+        if (scopedFacilities.length > 0) setSelectedFacilityId((scopedFacilities.find((f) => f.transfer_eligible) || scopedFacilities[0]).id);
       } catch (err: any) {
         setError(err?.message || 'Unable to load medicine details.');
       } finally {
@@ -55,7 +59,7 @@ export const MedicineDetailPage: React.FC<MedicineDetailPageProps> = ({ medicine
       }
     };
     loadInit();
-  }, [medicineId]);
+  }, [medicineId, user]);
 
   useEffect(() => {
     if (!selectedFacilityId || !medicineId) return;

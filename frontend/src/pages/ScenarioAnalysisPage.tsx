@@ -5,26 +5,30 @@ import type { Facility, Medicine } from '../types/api';
 import type { ScenarioParameters, ScenarioResult } from '../types/analytics';
 import { medicineLabel } from '../utils/labels';
 import { DataBadge } from '../components/common/DataBadge';
+import { useAuth } from '../context/AuthContext';
+import { isOfficer, scopeFacilities } from '../utils/access';
 
 const format = (value: unknown) => value == null ? 'None within horizon' : typeof value === 'number' ? value.toLocaleString(undefined, {maximumFractionDigits: 2}) : String(value);
 const riskClass = (risk: string) => ({CRITICAL:'bg-rose-100 text-rose-800',HIGH:'bg-orange-100 text-orange-800',MEDIUM:'bg-amber-100 text-amber-800',LOW:'bg-emerald-100 text-emerald-800'}[risk] || '');
 
 export function ScenarioAnalysisPage() {
+  const { user } = useAuth();
+  const officer = isOfficer(user);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<ScenarioResult | null>(null);
-  const [params, setParams] = useState<ScenarioParameters>({facility_id:'',medicine_id:'',demand_adjustment_pct:0,inventory_adjustment_pct:0,lead_time_adjustment_days:0,horizon_days:14});
+  const [params, setParams] = useState<ScenarioParameters>({facility_id:officer && user?.facility_id ? user.facility_id : '',medicine_id:'',demand_adjustment_pct:0,inventory_adjustment_pct:0,lead_time_adjustment_days:0,horizon_days:14});
   useEffect(() => {
     let active = true;
     Promise.all([api.getFacilities(), api.getMedicines()]).then(([f,m]) => {
       if (!active) return;
-      setFacilities(f.data); setMedicines(m.data);
+      setFacilities(scopeFacilities(user, f.data)); setMedicines(m.data);
     }).catch(e => {if(active) setError(e.message);}).finally(() => {if(active) setLoading(false);});
     return () => {active=false;};
-  }, []);
+  }, [user]);
   const update = (field: keyof ScenarioParameters, value: string | number) => {
     setParams(p => ({...p,[field]:value})); setResult(null); setError('');
   };
@@ -44,7 +48,7 @@ export function ScenarioAnalysisPage() {
     <div className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 p-4 text-sm font-semibold">SIMULATION — NOT LIVE INVENTORY</div>
     {loading ? <p role="status">Loading scenario controls…</p> : <form onSubmit={run} className="bg-white border rounded-xl p-5 space-y-5 shadow-sm border-slate-200">
       <fieldset disabled={busy} className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 disabled:opacity-60">
-        <label className="text-sm font-medium">Facility<select aria-label="Facility" required value={params.facility_id} onChange={e=>update('facility_id',e.target.value)} className="mt-2 w-full border rounded-lg p-2.5 border-slate-200"><option value="">Select facility</option>{facilities.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        <label className="text-sm font-medium">Facility<select aria-label="Facility" required value={params.facility_id} onChange={e=>update('facility_id',e.target.value)} className="mt-2 w-full border rounded-lg p-2.5 border-slate-200">{!officer && <option value="">Select facility</option>}{facilities.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
         <label className="text-sm font-medium">Medicine<select aria-label="Medicine" required value={params.medicine_id} onChange={e=>update('medicine_id',e.target.value)} className="mt-2 w-full border rounded-lg p-2.5 border-slate-200"><option value="">Select medicine</option>{medicines.map(m=><option key={m.id} value={m.id}>{medicineLabel(m)}</option>)}</select></label>
         <label className="text-sm font-medium">Demand adjustment<select aria-label="Demand adjustment" value={params.demand_adjustment_pct} onChange={e=>update('demand_adjustment_pct',Number(e.target.value))} className="mt-2 w-full border rounded-lg p-2.5 border-slate-200">{[-20,-10,0,10,20,30].map(n=><option key={n} value={n}>{n>0?'+':''}{n}%</option>)}</select></label>
         <label className="text-sm font-medium">Inventory adjustment<select aria-label="Inventory adjustment" value={params.inventory_adjustment_pct} onChange={e=>update('inventory_adjustment_pct',Number(e.target.value))} className="mt-2 w-full border rounded-lg p-2.5 border-slate-200">{[0,-10,-20,-30].map(n=><option key={n} value={n}>{n}%</option>)}</select></label>

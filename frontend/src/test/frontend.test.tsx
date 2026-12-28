@@ -218,7 +218,7 @@ describe('Phase 7 Frontend Integration Suite', () => {
 
   // 3. Dashboard data rendering
   it('3. renders dashboard priority summaries correctly from backend read model', async () => {
-    render(<DashboardPage onNavigate={vi.fn()} />);
+    render(<DashboardPage onNavigate={vi.fn()} />, { wrapper: AuthProvider });
 
     await waitFor(() => {
       expect(screen.getByText('Operational Control Dashboard')).toBeInTheDocument();
@@ -249,7 +249,7 @@ describe('Phase 7 Frontend Integration Suite', () => {
       pagination: {} as any,
     });
 
-    render(<StockoutRiskPage />);
+    render(<StockoutRiskPage />, { wrapper: AuthProvider });
 
     await waitFor(() => {
       expect(screen.getAllByText('CRITICAL').length).toBeGreaterThan(0);
@@ -420,7 +420,7 @@ describe('Phase 7 Frontend Integration Suite', () => {
   it('9. handles API error responses gracefully without breaking UI', async () => {
     vi.mocked(api.getDashboard).mockRejectedValueOnce(new APIClientError('Database connection error', 'DB_ERROR', 500));
 
-    render(<DashboardPage onNavigate={vi.fn()} />);
+    render(<DashboardPage onNavigate={vi.fn()} />, { wrapper: AuthProvider });
 
     await waitFor(() => {
       expect(screen.getByText('Operational Data Error')).toBeInTheDocument();
@@ -431,7 +431,7 @@ describe('Phase 7 Frontend Integration Suite', () => {
   // 10. Loading states
   it('10. renders loading skeletons while fetching data', () => {
     vi.mocked(api.getDashboard).mockReturnValue(new Promise(() => {})); // Never resolves
-    const { container } = render(<DashboardPage onNavigate={vi.fn()} />);
+    const { container } = render(<DashboardPage onNavigate={vi.fn()} />, { wrapper: AuthProvider });
     expect(container.querySelector('.animate-pulse')).toBeInTheDocument();
   });
 
@@ -521,7 +521,7 @@ describe('Phase 9 decision-support UI', () => {
       recommendation_id: null, recommended_quantity: null,
       human_action: 'Manager must approve.', note: 'Saved assessment.',
     });
-    render(<StockoutRiskPage />);
+    render(<StockoutRiskPage />, { wrapper: AuthProvider });
     fireEvent.click(await screen.findByText('Explain Risk'));
     await waitFor(() => expect(screen.getByText(/Manager must approve/i)).toBeInTheDocument());
     expect(screen.getByText(/Forecasted demand:/i)).toBeInTheDocument();

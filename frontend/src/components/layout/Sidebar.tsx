@@ -1,4 +1,6 @@
 import React from 'react';
+import { useAuth } from '../../context/AuthContext';
+import { canViewPage } from '../../utils/access';
 import {
   LayoutDashboard,
   Package,
@@ -21,6 +23,8 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => {
+  const { user } = useAuth();
+  const role = user?.role.code;
   const primaryNav = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'inventory', label: 'Inventory Balances', icon: Package },
@@ -41,6 +45,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
     { id: 'settings', label: 'System Settings', icon: Settings },
   ];
 
+  const visiblePrimaryNav = primaryNav.filter((item) => canViewPage(role, item.id));
+  const visibleSecondaryNav = secondaryNav.filter((item) => canViewPage(role, item.id));
+
   return (
     <aside className="w-64 h-full bg-slate-900 border-r border-slate-800 flex flex-col shrink-0 shadow-xl lg:shadow-none">
       <nav className="p-4 space-y-6 flex-1 overflow-y-auto">
@@ -49,7 +56,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
             Operational Workflows
           </div>
           <div className="space-y-1 mt-1">
-            {primaryNav.map((item) => {
+            {visiblePrimaryNav.map((item) => {
               const Icon = item.icon;
               const isActive = currentTab === item.id || (currentTab === 'medicine-detail' && item.id === 'medicines');
               return (
@@ -75,7 +82,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
             System Modules
           </div>
           <div className="space-y-1 mt-1">
-            {secondaryNav.map((item) => {
+            {visibleSecondaryNav.map((item) => {
               const Icon = item.icon;
               const isActive = currentTab === item.id;
               return (
