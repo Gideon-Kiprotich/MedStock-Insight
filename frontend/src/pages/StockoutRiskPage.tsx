@@ -168,7 +168,15 @@ export const StockoutRiskPage: React.FC = () => {
                       <span>{getMedicineName(item.medicine_id)}</span>
                     </div>
                   </td>
-                  <td className="py-3 px-4 font-bold text-slate-900">{item.inventory_on_hand}</td>
+                  <td className="py-3 px-4 text-slate-900">
+                    <div className="font-bold">{item.inventory_on_hand}</div>
+                    {item.transfer_in_quantity != null && Number(item.transfer_in_quantity) > 0 && (
+                      <div className="text-[11px] font-semibold text-indigo-700">Incoming by transfer: {item.transfer_in_quantity}</div>
+                    )}
+                    {item.transfer_out_quantity != null && Number(item.transfer_out_quantity) > 0 && (
+                      <div className="text-[11px] font-semibold text-amber-700">Reserved for transfer: {item.transfer_out_quantity}</div>
+                    )}
+                  </td>
                   <td className="py-3 px-4 text-slate-500">{item.safety_stock}</td>
                   <td className="py-3 px-4 font-bold text-amber-700">
                     {item.days_to_breach !== undefined && item.days_to_breach !== null ? `${item.days_to_breach} days` : 'No breach in horizon'}
@@ -195,6 +203,12 @@ export const StockoutRiskPage: React.FC = () => {
               <p>Projected stockout: <strong>{explanation.projected_stockout_date ?? 'Not projected'}</strong></p>
               <p>Risk: <strong>{explanation.risk_level}</strong></p>
               <p>Confirmed incoming: <strong>{explanation.confirmed_incoming_quantity} units</strong></p>
+              {explanation.transfer_in_quantity != null && Number(explanation.transfer_in_quantity) > 0 && (
+                <p>Incoming by transfer: {explanation.transfer_in_quantity}</p>
+              )}
+              {explanation.transfer_out_quantity != null && Number(explanation.transfer_out_quantity) > 0 && (
+                <p>Reserved for transfer: {explanation.transfer_out_quantity}</p>
+              )}
               {explanation.lead_time_days !== undefined && explanation.lead_time_days !== null && (
                 <p>Lead time: <strong>{explanation.lead_time_days} days</strong></p>
               )}

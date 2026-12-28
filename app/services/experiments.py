@@ -26,9 +26,10 @@ from app.models.core import (
     PurchaseOrderStatus,
 )
 from app.services.redistribution import _forecast_points, calculate_stock_position
-from app.services.risk import calculate_risk
+from app.services.risk import calculate_risk, get_transfer_schedules
 
-VERSION = "scenario-1.1"
+VERSION = "scenario-1.2"
+SUPPORTED_VERSIONS = {"scenario-1.1", "scenario-1.2"}
 
 
 class ScenarioParameters(BaseModel):
@@ -80,6 +81,14 @@ def capture_position(
     ).all()
     run = db.get(ForecastRun, points[0].forecast_run_id)
     model = db.get(MLModelVersion, run.model_version_id)
+    transfer_in, transfer_out = get_transfer_schedules(
+        db,
+        facility.id,
+        medicine_id,
+        today,
+        points[0].target_date,
+        points[-1].target_date,
+    )
     return {
         "facility_id": str(facility.id),
         "facility_code": facility.code,
@@ -94,6 +103,10 @@ def capture_position(
         "model_hyperparameters": model.hyperparameters,
         "points": [[p.target_date.isoformat(), str(p.predicted_demand)] for p in points],
         "incoming": [[d.isoformat(), str(q)] for d, q in incoming],
+        "transfers": {
+            "incoming": [[d.isoformat(), str(q)] for d, q in transfer_in],
+            "outgoing": [[d.isoformat(), str(q)] for d, q in transfer_out],
+        },
     }
 
 
@@ -109,27 +122,43 @@ def position_result(
     incoming = [
         (date.fromisoformat(d) + timedelta(days=delay), Decimal(q)) for d, q in snapshot["incoming"]
     ]
+    has_transfers = "transfers" in snapshot
+    transfers = snapshot.get("transfers", {})
+    transfer_in = [
+        (date.fromisoformat(d), Decimal(q)) for d, q in transfers.get("incoming", [])
+    ]
+    transfer_out = [
+        (date.fromisoformat(d), Decimal(q)) for d, q in transfers.get("outgoing", [])
+    ]
     risk = calculate_risk(
         assessment_date=today,
         inventory_on_hand=stock,
         safety_stock=safety,
         forecast_points=points,
         incoming_schedule=incoming,
+        transfer_in_schedule=transfer_in,
+        outgoing_schedule=transfer_out,
     )
     demand = sum((q for _, q in points), Decimal(0))
+    total_incoming = risk.incoming_stock_quantity + risk.transfer_in_quantity
     position = calculate_stock_position(
         stock,
         safety,
         demand,
-        risk.incoming_stock_quantity,
+        total_incoming,
         lowest_projected=risk.minimum_projected_stock,
     )
     projected = stock
     trajectory = []
     for d, q in points:
-        projected += sum((v for day, v in incoming if day == d), Decimal(0)) - q
+        projected += (
+            sum((v for day, v in incoming if day == d), Decimal(0))
+            + sum((v for day, v in transfer_in if day == d), Decimal(0))
+            - sum((v for day, v in transfer_out if day == d), Decimal(0))
+            - q
+        )
         trajectory.append({"date": d, "projected_stock": projected, "daily_demand": q})
-    return {
+    result = {
         "daily_demand": demand / len(points),
         "current_stock": stock,
         "days_to_breach": risk.days_to_breach,
@@ -142,10 +171,15 @@ def position_result(
         "available_surplus": position.available_surplus,
         "trajectory": trajectory,
     }
+    if has_transfers:
+        result["transfer_in_quantity"] = risk.transfer_in_quantity
+        result["transfer_out_quantity"] = risk.transfer_out_quantity
+    return result
 
 
 def simulate(context: dict, params: dict) -> dict:
-    if context["version"] != VERSION:
+    version = context["version"]
+    if version not in SUPPORTED_VERSIONS:
         raise HTTPException(409, "Saved calculation version is unsupported by this service")
     today = date.fromisoformat(context["assessment_date"])
     donor_positions = [(d, position_result(d, today)) for d in context["donors"]]
@@ -189,6 +223,13 @@ def simulate(context: dict, params: dict) -> dict:
             "incoming_quantity",
         ]
     }
+    if version == "scenario-1.2":
+        differences["transfer_in_quantity"] = (
+            scenario["transfer_in_quantity"] - baseline["transfer_in_quantity"]
+        )
+        differences["transfer_out_quantity"] = (
+            scenario["transfer_out_quantity"] - baseline["transfer_out_quantity"]
+        )
     differences["days_to_breach"] = (
         scenario["days_to_breach"] - baseline["days_to_breach"]
         if baseline["days_to_breach"] is not None and scenario["days_to_breach"] is not None
@@ -201,9 +242,15 @@ def simulate(context: dict, params: dict) -> dict:
     reasons = [
         f"Daily projected consumption changes from {baseline['daily_demand']:.2f} to {scenario['daily_demand']:.2f}; opening stock from {baseline['current_stock']:.2f} to {scenario['current_stock']:.2f}.",
         f"Confirmed incoming stock within the horizon changes from {baseline['incoming_quantity']:.2f} to {scenario['incoming_quantity']:.2f} after a {params['lead_time_adjustment_days']}-day delivery delay.",
+    ]
+    if version == "scenario-1.2":
+        reasons.append(
+            f"Open transfers within the horizon: incoming {baseline['transfer_in_quantity']:.2f} to {scenario['transfer_in_quantity']:.2f}; reserved outgoing {baseline['transfer_out_quantity']:.2f} to {scenario['transfer_out_quantity']:.2f}."
+        )
+    reasons.extend([
         f"Safety-stock breach: {baseline['days_to_breach']} → {scenario['days_to_breach']} days (None means no breach in this horizon). Risk: {baseline['risk_level']} → {scenario['risk_level']}.",
         "Donors stay at baseline. Surplus and shortage use the lowest projected stock in the horizon, including today; no transfer is executed.",
-    ]
+    ])
     return jsonable_encoder(
         {
             "label": "SIMULATION — NOT LIVE INVENTORY",

@@ -30,6 +30,8 @@ class RiskAssessmentResponse(ORMModel):
     safety_stock: Decimal
     reorder_point: Decimal
     incoming_stock_quantity: Decimal
+    transfer_in_quantity: Decimal | None
+    transfer_out_quantity: Decimal | None
     forecast_horizon_days: int
     calculation_version: str
     lead_time_days: int | None
