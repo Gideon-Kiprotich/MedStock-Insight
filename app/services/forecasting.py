@@ -333,7 +333,14 @@ def generate_forecast(
             status_code=422,
             detail="Insufficient consumption history: at least 7 non-zero consumption days are required",
         )
-    if (today - latest).days > MAX_DATA_AGE_DAYS:
+    balance = db.scalar(
+        select(InventoryBalance).where(
+            InventoryBalance.facility_id == facility_id,
+            InventoryBalance.medicine_id == medicine_id,
+        )
+    )
+    out_of_stock = balance is not None and Decimal(balance.quantity_on_hand) <= 0
+    if not out_of_stock and (today - latest).days > MAX_DATA_AGE_DAYS:
         raise HTTPException(
             status_code=422,
             detail=(
@@ -342,7 +349,11 @@ def generate_forecast(
             ),
         )
 
-    end = min(latest, today - timedelta(days=1))
+    end = (
+        today - timedelta(days=1)
+        if out_of_stock
+        else min(latest, today - timedelta(days=1))
+    )
     start_date = end - timedelta(days=lookback_days - 1)
     daily = build_daily_consumption(db, facility_id, medicine_id, start_date, end)
     raw_values = [value for _, value in daily]

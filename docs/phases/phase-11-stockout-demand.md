@@ -31,6 +31,11 @@ underestimating demand and distorting holdout metrics.
 - The Forecasts page shows
   `N stockout days adjusted in training data` when the selected run's corrected
   stockout-day count is greater than zero.
+- Follow-up fix: `generate_forecast` skips the out-of-date rejection when an
+  `InventoryBalance` row exists with `quantity_on_hand <= 0` (a ledger record must
+  still exist), and ends the training series at yesterday rather than the latest
+  record so empty out-of-stock days are included, censored and estimated. Positive
+  stock and missing balance rows keep the existing stale-record rejection.
 
 ## Files
 - `app/services/forecasting.py`
@@ -43,6 +48,7 @@ underestimating demand and distorting holdout metrics.
 - `frontend/src/types/api.ts`
 - `frontend/src/pages/ForecastsPage.tsx`
 - `tests/test_stockout_demand.py`
+- `tests/test_stockout_forecast.py`
 - `frontend/src/test/stockout-demand.test.tsx`
 
 ## Tests
@@ -55,6 +61,9 @@ Added backend tests for:
 - censored holdout days excluded from scoring but still supplying lag history
 - forecast after a stockout being higher than raw moving-average values (MA7)
 - API `stockout_days_corrected` field and saved evaluation flags/version
+- follow-up: empty out-of-stock days forecast succeeds with censored empty days and
+  positive predicted demand; risk assessment on that run succeeds and is `CRITICAL`;
+  positive stock with old records and no balance row with old records are rejected
 
 Added frontend tests for the adjusted-stockout-days message showing when above zero
 and staying hidden at zero.
@@ -64,11 +73,14 @@ Failing first before implementation:
   `ImportError: cannot import name 'build_demand_series' from 'app.services.forecasting'`.
 - Frontend: `frontend/src/test/stockout-demand.test.tsx` had 1 failed and 1 passed
   (`Unable to find an element with the text: 3 stockout days adjusted in training data`).
+- Follow-up: `tests/test_stockout_forecast.py` had 2 failed and 2 passed; both
+  out-of-stock forecast tests failed with `422: Stock records are out of date`,
+  while the positive-stock and no-balance rejection tests passed.
 No existing tests were edited.
 
 ## Verification
-- `MEDSTOCK_POSTGRES_TEST_URL=... pytest -q`: 145 passed, 1 warning
-- `pytest -q` without PostgreSQL test URL: 141 passed, 4 skipped, 1 warning
+- `MEDSTOCK_POSTGRES_TEST_URL=... pytest -q`: 149 passed, 1 warning
+- `pytest -q` without PostgreSQL test URL: 145 passed, 4 skipped, 1 warning
 - `ruff check .`: passed
 - `npm --prefix frontend run lint`: passed (existing warnings only)
 - `npm --prefix frontend test`: 10 files, 55 tests passed
