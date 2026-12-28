@@ -19,6 +19,7 @@ import { SystemSettingsPage } from './pages/SystemSettingsPage';
 import { Navbar } from './components/layout/Navbar';
 import { Sidebar } from './components/layout/Sidebar';
 import { DemonstrationBanner } from './components/common/DemonstrationBanner';
+import { canViewPage } from './utils/access';
 
 const MainApp: React.FC = () => {
   const { isAuthenticated, isLoading, user, token } = useAuth();
@@ -42,8 +43,14 @@ const MainApp: React.FC = () => {
     return <LoginPage />;
   }
 
+  const effectiveTab = canViewPage(user?.role.code, currentTab) ? currentTab : 'dashboard';
+
   const handleNavigate = (tab: string, param?: string) => {
     setMenuOpen(false);
+    if (!canViewPage(user?.role.code, tab)) {
+      setCurrentTab('dashboard');
+      return;
+    }
     if (tab === 'medicine-detail' && param) {
       setSelectedMedicineId(param);
       setCurrentTab('medicine-detail');
@@ -63,15 +70,15 @@ const MainApp: React.FC = () => {
       <div className="flex flex-1 min-h-0">
         {menuOpen && <button className="fixed inset-0 bg-slate-950/50 z-30 lg:hidden" aria-label="Close navigation" onClick={() => setMenuOpen(false)} />}
         <div className={`${menuOpen ? 'translate-x-0' : '-translate-x-full'} fixed inset-y-0 left-0 top-16 z-40 transition-transform lg:sticky lg:top-16 lg:translate-x-0 lg:h-[calc(100vh-4rem)]`}>
-          <Sidebar currentTab={currentTab} onTabChange={handleNavigate} />
+          <Sidebar currentTab={effectiveTab} onTabChange={handleNavigate} />
         </div>
 
         <main className="workspace min-w-0 flex-1 bg-slate-50">
-          {currentTab === 'dashboard' && <DashboardPage onNavigate={handleNavigate} />}
+          {effectiveTab === 'dashboard' && <DashboardPage onNavigate={handleNavigate} />}
 
-          {currentTab === 'inventory' && <InventoryPage />}
+          {effectiveTab === 'inventory' && <InventoryPage />}
 
-          {currentTab === 'medicines' && (
+          {effectiveTab === 'medicines' && (
             <MedicinesPage
               onSelectMedicine={(id) => {
                 setSelectedMedicineId(id);
@@ -80,40 +87,40 @@ const MainApp: React.FC = () => {
             />
           )}
 
-          {currentTab === 'medicine-detail' && selectedMedicineId && (
+          {effectiveTab === 'medicine-detail' && selectedMedicineId && (
             <MedicineDetailPage
               medicineId={selectedMedicineId}
               onBack={() => setCurrentTab('medicines')}
             />
           )}
 
-          {currentTab === 'forecasts' && <ForecastsPage />}
+          {effectiveTab === 'forecasts' && <ForecastsPage />}
 
-          {currentTab === 'scenario' && <ScenarioAnalysisPage />}
+          {effectiveTab === 'scenario' && <ScenarioAnalysisPage />}
 
-          {currentTab === 'risk' && <StockoutRiskPage />}
+          {effectiveTab === 'risk' && <StockoutRiskPage />}
 
-          {currentTab === 'redistribution' && (
+          {effectiveTab === 'redistribution' && (
             <RedistributionPage
               onNavigateToTransfer={(recId) => handleNavigate('transfers', recId)}
             />
           )}
 
-          {currentTab === 'transfers' && (
+          {effectiveTab === 'transfers' && (
             <TransferTrackingPage initialRecommendationId={transferTargetRecId} userRole={user?.role.code} receivingFacilityId={user?.facility_id || undefined} />
           )}
 
-          {currentTab === 'facilities' && <FacilitiesPage />}
+          {effectiveTab === 'facilities' && <FacilitiesPage />}
 
-          {currentTab === 'audit' && <AuditTrailPage />}
+          {effectiveTab === 'audit' && <AuditTrailPage />}
 
-          {currentTab === 'consumption' && <ConsumptionLogPage />}
+          {effectiveTab === 'consumption' && <ConsumptionLogPage />}
 
-          {currentTab === 'reports' && <DecisionAnalyticsPage />}
+          {effectiveTab === 'reports' && <DecisionAnalyticsPage />}
 
-          {currentTab === 'users' && <UsersPage />}
+          {effectiveTab === 'users' && <UsersPage />}
 
-          {currentTab === 'settings' && <SystemSettingsPage />}
+          {effectiveTab === 'settings' && <SystemSettingsPage />}
         </main>
       </div>
     </div>

@@ -4,12 +4,18 @@ import { api } from '../api/client';
 import type { Facility, Medicine, RiskAssessment, RiskExplanation, RiskLevel } from '../types/api';
 import { DataBadge } from '../components/common/DataBadge';
 import { AlertTriangle, Filter, Building2, Pill } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { isOfficer, scopeFacilities } from '../utils/access';
 
 export const StockoutRiskPage: React.FC = () => {
+  const { user } = useAuth();
+  const officer = isOfficer(user);
   const [assessments, setAssessments] = useState<RiskAssessment[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
-  const [selectedFacility, setSelectedFacility] = useState<string>('');
+  const [selectedFacility, setSelectedFacility] = useState<string>(() =>
+    officer && user?.facility_id ? user.facility_id : '',
+  );
   const [selectedRiskLevel, setSelectedRiskLevel] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -19,10 +25,10 @@ export const StockoutRiskPage: React.FC = () => {
 
   useEffect(() => {
     Promise.all([api.getFacilities(), api.getMedicines()]).then(([fRes, mRes]) => {
-      setFacilities(fRes.data);
+      setFacilities(scopeFacilities(user, fRes.data));
       setMedicines(mRes.data);
     });
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -90,7 +96,7 @@ export const StockoutRiskPage: React.FC = () => {
           onChange={(e) => setSelectedFacility(e.target.value)}
           className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
         >
-          <option value="">All Facilities</option>
+          {!officer && <option value="">All Facilities</option>}
           {facilities.map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}

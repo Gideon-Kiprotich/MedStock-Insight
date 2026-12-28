@@ -5,22 +5,28 @@ import type { Facility, InventoryBalance, InventoryTransaction, Medicine } from 
 import { DataBadge } from '../components/common/DataBadge';
 import { Package, History, Building2, Pill, Filter, Plus, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { isOfficer, scopeFacilities } from '../utils/access';
 import { inputDate } from '../utils/date';
 
 export const InventoryPage: React.FC = () => {
   const { user } = useAuth();
+  const officer = isOfficer(user);
   const [balances, setBalances] = useState<InventoryBalance[]>([]);
   const [transactions, setTransactions] = useState<InventoryTransaction[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
-  const [selectedFacility, setSelectedFacility] = useState<string>('');
+  const [selectedFacility, setSelectedFacility] = useState<string>(() =>
+    officer && user?.facility_id ? user.facility_id : '',
+  );
   const [selectedMedicine, setSelectedMedicine] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'balances' | 'transactions'>('balances');
 
   // Transaction Form state
   const [showTxModal, setShowTxModal] = useState(false);
-  const [txFacilityId, setTxFacilityId] = useState('');
+  const [txFacilityId, setTxFacilityId] = useState(() =>
+    officer && user?.facility_id ? user.facility_id : '',
+  );
   const [txMedicineId, setTxMedicineId] = useState('');
   const [txType, setTxType] = useState('RECEIPT');
   const [txQty, setTxQty] = useState<number>(0);
@@ -43,7 +49,7 @@ export const InventoryPage: React.FC = () => {
         api.getInventoryBalances(selectedFacility || undefined, selectedMedicine || undefined, 1, 200),
         api.getInventoryTransactions(selectedFacility || undefined, selectedMedicine || undefined),
       ]);
-      setFacilities(facRes.data);
+      setFacilities(scopeFacilities(user, facRes.data));
       setMedicines(medRes.data);
       const allBalances = [...balRes.data];
       for (let page = 2; page <= balRes.pagination.total_pages; page += 1) {
@@ -68,6 +74,7 @@ export const InventoryPage: React.FC = () => {
   const getMedicineUnit = (id: string) => medicines.find((m) => m.id === id)?.unit_of_measure || 'units';
 
   const openTxModal = () => {
+    if (officer && user?.facility_id) setTxFacilityId(user.facility_id);
     setTxDate(inputDate(new Date()));
     setErrorMsg(null);
     setShowTxModal(true);
@@ -178,7 +185,7 @@ export const InventoryPage: React.FC = () => {
             onChange={(e) => setSelectedFacility(e.target.value)}
             className="w-full min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
           >
-            <option value="">All Facilities</option>
+            {!officer && <option value="">All Facilities</option>}
             {facilities.map((f) => (
               <option key={f.id} value={f.id}>{f.name}</option>
             ))}
@@ -309,7 +316,7 @@ export const InventoryPage: React.FC = () => {
                   onChange={(e) => setTxFacilityId(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
                 >
-                  <option value="">Select Facility</option>
+                  {!officer && <option value="">Select Facility</option>}
                   {facilities.map((f) => (
                     <option key={f.id} value={f.id}>{f.name} ({f.code})</option>
                   ))}

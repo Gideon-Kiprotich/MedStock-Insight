@@ -13,6 +13,7 @@ import type {
 import { DataBadge } from '../components/common/DataBadge';
 import { ForecastEvaluationPanel } from '../components/common/ForecastEvaluationPanel';
 import { useAuth } from '../context/AuthContext';
+import { isOfficer, scopeFacilities } from '../utils/access';
 import {
   TrendingUp,
   Cpu,
@@ -24,6 +25,7 @@ import {
 
 export const ForecastsPage: React.FC = () => {
   const { user } = useAuth();
+  const officer = isOfficer(user);
   const [runs, setRuns] = useState<ForecastRun[]>([]);
   const [models, setModels] = useState<MLModelVersion[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
@@ -37,7 +39,9 @@ export const ForecastsPage: React.FC = () => {
 
   // Generate modal state
   const [showGenModal, setShowGenModal] = useState(false);
-  const [genFacilityId, setGenFacilityId] = useState('');
+  const [genFacilityId, setGenFacilityId] = useState(() =>
+    officer && user?.facility_id ? user.facility_id : '',
+  );
   const [genMedicineId, setGenMedicineId] = useState('');
   const [genModelCode, setGenModelCode] = useState('MOVING_AVERAGE_7D');
   const [genHorizon, setGenHorizon] = useState(30);
@@ -57,7 +61,7 @@ export const ForecastsPage: React.FC = () => {
         api.getModels(),
         api.getSettings().catch(() => null),
       ]);
-      setFacilities(facRes.data);
+      setFacilities(scopeFacilities(user, facRes.data));
       setMedicines(medRes.data);
       setRuns(runRes.data);
       setModels(modelRes);
@@ -170,7 +174,7 @@ export const ForecastsPage: React.FC = () => {
         </div>
       )}
 
-      {!isLoading && selectedRun && <ForecastEvaluationPanel
+      {!isLoading && selectedRun && !officer && <ForecastEvaluationPanel
         key={selectedRun.run.id}
         facilities={facilities} medicines={medicines}
         initialFacilityId={selectedRun.run.facility_id}
@@ -434,7 +438,7 @@ export const ForecastsPage: React.FC = () => {
           </div>
         </div>
       )}
-    <AggregateEvaluationPanel />
+    {!officer && <AggregateEvaluationPanel />}
       </div>
   );
 };

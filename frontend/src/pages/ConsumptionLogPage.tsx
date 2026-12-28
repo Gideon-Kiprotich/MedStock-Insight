@@ -19,6 +19,7 @@ import type {
 } from '../types/api';
 import { medicineLabel } from '../utils/labels';
 import { DataBadge } from '../components/common/DataBadge';
+import { isOfficer as isOfficerUser, scopeFacilities } from '../utils/access';
 import { inputDate } from '../utils/date';
 
 const daysAgo = (days: number) => {
@@ -59,8 +60,9 @@ export const ConsumptionLogPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [recordError, setRecordError] = useState('');
 
-  const isOfficer = user?.role.code === 'INVENTORY_OFFICER';
+  const isOfficer = isOfficerUser(user);
   const canRecord = isOfficer || user?.role.code === 'ADMINISTRATOR';
+  const scopedFacilities = scopeFacilities(user, facilities);
 
   useEffect(() => {
     let active = true;
@@ -76,16 +78,17 @@ export const ConsumptionLogPage: React.FC = () => {
       const reportingDays = settingResult?.reporting_default_days ?? 30;
       setStartDate(daysAgo(reportingDays - 1));
       setEndDate(inputDate(new Date()));
-      if (user?.role.code === 'INVENTORY_OFFICER' && user.facility_id) {
-        setFacilityId(user.facility_id);
-        setTxFacilityId(user.facility_id);
+      const scoped = scopeFacilities(user, facilityResult.data);
+      if (isOfficerUser(user) && scoped.length > 0) {
+        setFacilityId(scoped[0].id);
+        setTxFacilityId(scoped[0].id);
       }
       setReady(true);
     }).catch((err: unknown) => {
       if (active) setError(err instanceof Error ? err.message : 'Consumption metadata could not be loaded.');
     });
     return () => { active = false; };
-  }, [user?.facility_id, user?.role.code]);
+  }, [user]);
 
   useEffect(() => {
     if (!ready) return;
@@ -239,9 +242,7 @@ export const ConsumptionLogPage: React.FC = () => {
               className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 disabled:opacity-70"
             >
               {!isOfficer && <option value="">All facilities</option>}
-              {facilities
-                .filter((facility) => !isOfficer || facility.id === user?.facility_id)
-                .map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
+              {scopedFacilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
             </select>
           </label>
           <label className="text-xs font-semibold text-slate-600">
@@ -446,10 +447,8 @@ export const ConsumptionLogPage: React.FC = () => {
                 disabled={isOfficer}
                 className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs disabled:opacity-70"
               >
-                <option value="">Select facility</option>
-                {facilities
-                  .filter((facility) => !isOfficer || facility.id === user?.facility_id)
-                  .map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
+                {!isOfficer && <option value="">Select facility</option>}
+                {scopedFacilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
               </select>
             </label>
             <label className="block text-xs font-semibold text-slate-600">
