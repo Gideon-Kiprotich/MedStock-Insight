@@ -32,3 +32,6 @@ class RiskAssessmentResponse(ORMModel):
     incoming_stock_quantity: Decimal
     forecast_horizon_days: int
     calculation_version: str
+    lead_time_days: int | None
+    order_by_date: date | None
+    order_too_late: bool | None

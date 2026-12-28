@@ -235,6 +235,9 @@ export interface RiskExplanation {
   days_to_breach: number | null;
   projected_breach_date: string | null;
   projected_stockout_date: string | null;
+  lead_time_days?: number | null;
+  order_by_date?: string | null;
+  order_too_late?: boolean | null;
   risk_level: RiskLevel;
   confirmed_incoming_quantity: number;
   projected_shortage: number;
@@ -287,6 +290,9 @@ export interface RiskAssessment {
   days_to_breach?: number;
   projected_breach_date?: string;
   projected_stockout_date?: string;
+  lead_time_days?: number | null;
+  order_by_date?: string | null;
+  order_too_late?: boolean | null;
   projected_shortage_units: number;
   inventory_on_hand: number;
   safety_stock: number;
@@ -359,6 +365,7 @@ export interface DashboardSummary {
   high_risk_count: number;
   medium_risk_count: number;
   low_risk_count: number;
+  order_too_late_count?: number;
   pending_redistribution_count: number;
   in_transit_transfer_count: number;
   inventory_health: {
@@ -381,6 +388,9 @@ export interface DashboardRiskItem {
   safety_stock: number;
   days_until_breach?: number;
   projected_stockout_date?: string;
+  lead_time_days?: number | null;
+  order_by_date?: string | null;
+  order_too_late?: boolean | null;
   risk_level: RiskLevel;
   forecast_run_id?: string;
   assessed_at: string;

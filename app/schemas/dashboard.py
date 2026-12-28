@@ -26,6 +26,7 @@ class DashboardSummary(BaseModel):
     high_risk_count: int = Field(default=0, ge=0)
     medium_risk_count: int = Field(default=0, ge=0)
     low_risk_count: int = Field(default=0, ge=0)
+    order_too_late_count: int = Field(default=0, ge=0)
     pending_redistribution_count: int = Field(default=0, ge=0)
     in_transit_transfer_count: int = Field(default=0, ge=0)
     inventory_health: DashboardInventoryHealth
@@ -43,6 +44,9 @@ class DashboardRiskItem(BaseModel):
     safety_stock: Decimal
     days_until_breach: int | None
     projected_stockout_date: date | None
+    lead_time_days: int | None
+    order_by_date: date | None
+    order_too_late: bool | None
     risk_level: RiskLevel
     forecast_run_id: UUID | None
     assessed_at: datetime
