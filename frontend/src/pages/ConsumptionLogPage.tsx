@@ -483,6 +483,7 @@ export const ConsumptionLogPage: React.FC = () => {
                 <input
                   required
                   type="date"
+                  max={inputDate(new Date())}
                   value={txDate}
                   onChange={(event) => setTxDate(event.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"

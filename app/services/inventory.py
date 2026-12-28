@@ -35,6 +35,8 @@ def record_inventory_transaction(
     payload: InventoryTransactionCreate,
     current_user: User,
 ) -> InventoryTransaction:
+    if payload.transaction_date > date.today():
+        raise HTTPException(status_code=422, detail="Transaction date cannot be in the future")
     if (current_user.role.code == RoleCode.INVENTORY_OFFICER
             and current_user.facility_id != payload.facility_id):
         raise HTTPException(status_code=403, detail="Inventory officers may record only their assigned facility")
