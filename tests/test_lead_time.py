@@ -43,29 +43,35 @@ def make_assessment(
 
 
 @pytest.mark.parametrize(
-    "days_to_breach,breach_date,lead_time,expected_order_by,expected_too_late",
+    "days_to_breach,order_by_offset,lead_time,expected_too_late",
     [
-        # Breach before the lead time ends: too late to order.
-        (3, date(2026, 10, 13), 5, date(2026, 10, 8), True),
-        # Breach exactly at the lead time is not too late.
-        (5, date(2026, 10, 15), 5, date(2026, 10, 10), False),
-        # Breach after the lead time.
-        (8, date(2026, 10, 18), 5, date(2026, 10, 13), False),
+        # Order-by date already passed: too late to order.
+        (5, -2, 5, True),
+        # Order-by date is today: not too late.
+        (5, 0, 5, False),
+        # Order-by date is in the future.
+        (8, 3, 5, False),
         # No breach in the forecast.
-        (None, None, 5, None, False),
-        # Zero lead time can never be too late.
-        (0, date(2026, 10, 10), 0, date(2026, 10, 10), False),
+        (None, None, 5, False),
+        # Zero lead time with an order-by date of today is not late.
+        (0, 0, 0, False),
         # Assessments saved before lead time was persisted.
-        (3, date(2026, 10, 13), None, None, None),
+        (3, -2, None, None),
     ],
 )
 def test_order_timing_properties(
     days_to_breach,
-    breach_date,
+    order_by_offset,
     lead_time,
-    expected_order_by,
     expected_too_late,
 ):
+    today = date.today()
+    if order_by_offset is None or lead_time is None:
+        breach_date = None if days_to_breach is None else today + timedelta(days=3)
+        expected_order_by = None
+    else:
+        expected_order_by = today + timedelta(days=order_by_offset)
+        breach_date = expected_order_by + timedelta(days=lead_time)
     assessment = make_assessment(
         days_to_breach=days_to_breach,
         projected_breach_date=breach_date,
@@ -75,10 +81,35 @@ def test_order_timing_properties(
     assert assessment.order_too_late is expected_too_late
 
 
+def test_passed_order_by_date_is_too_late_even_when_days_match_lead_time():
+    today = date.today()
+    assessment_date = today - timedelta(days=2)
+    lead_time = 5
+    assessment = make_assessment(
+        days_to_breach=lead_time,
+        projected_breach_date=assessment_date + timedelta(days=lead_time),
+        lead_time_days=lead_time,
+    )
+    assert assessment.order_by_date == today - timedelta(days=2)
+    assert assessment.order_too_late is True
+
+
+def test_order_by_date_today_is_not_too_late():
+    today = date.today()
+    lead_time = 5
+    assessment = make_assessment(
+        days_to_breach=lead_time,
+        projected_breach_date=today + timedelta(days=lead_time),
+        lead_time_days=lead_time,
+    )
+    assert assessment.order_by_date == today
+    assert assessment.order_too_late is False
+
+
 def test_new_assessment_snapshots_lead_time_and_survives_policy_edit():
     engine = create_engine("sqlite:///:memory:", echo=False)
     Base.metadata.create_all(engine)
-    today = date(2026, 10, 10)
+    today = date.today()
     with Session(engine) as db:
         facility = Facility(code="LT-A", name="Lead Time Facility", is_active=True)
         medicine = Medicine(
@@ -139,7 +170,7 @@ def test_new_assessment_snapshots_lead_time_and_survives_policy_edit():
         assert assessment.lead_time_days == 7
         assert breach_date is not None
         assert assessment.order_by_date == breach_date - timedelta(days=7)
-        assert assessment.order_too_late is (assessment.days_to_breach < 7)
+        assert assessment.order_too_late is (assessment.order_by_date < date.today())
         assert assessment.calculation_version == "1.1"
         assert CALCULATION_VERSION == "1.1"
 

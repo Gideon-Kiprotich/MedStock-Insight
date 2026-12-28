@@ -11,10 +11,10 @@ to place an order.
 - Added read-only `RiskAssessment.order_by_date` and
   `RiskAssessment.order_too_late` properties that centralise the rule:
   - `order_by_date = projected_breach_date - lead_time_days`
-  - `order_too_late = days_to_breach is not None and days_to_breach < lead_time_days`
-    (breach exactly at the lead time is not too late)
-  - no breach: `order_by_date` null and `order_too_late` false
-  - old assessments with null `lead_time_days`: both fields null
+  - `lead_time_days` null: `order_too_late` null
+  - `order_by_date` null (no projected breach): `order_too_late` false
+  - otherwise: `order_too_late = order_by_date < date.today()`
+    (`order_by_date == today` is not too late)
 - `generate_risk_assessment` snapshots `policy.lead_time_days`; calculation
   version is now `1.1`. Risk levels, thresholds, shortage maths and
   redistribution are unchanged.
@@ -45,8 +45,10 @@ to place an order.
 
 ## Tests
 Added backend tests for:
-- breach before, on and after the lead time; no breach; lead time zero;
+- order-by date in the past, today and the future; no breach; lead time zero;
   pre-existing row with null lead time
+- assessment saved two days ago with `days_to_breach == lead_time_days` is too
+  late; `order_by_date == today` is not too late
 - snapshot unchanged after the policy lead time is edited
 - API, explanation and dashboard fields, dashboard count and worklist order
 - officer dashboard count and worklist scoped to their own facility
@@ -55,15 +57,15 @@ Added frontend tests for the three display states in the StockoutRiskPage table
 and explanation modal and the DashboardPage worklist, plus the dashboard count.
 
 Failing first before implementation:
-- Backend: 7 failed and 3 fixture errors (new tests failed because the column,
-  properties and fields did not exist yet).
-- Frontend: 3 failed (expected "Too late to order", "Order by ..." and the
-  dashboard count were not rendered yet).
+- Initial implementation: backend 7 failed and 3 fixture errors, frontend
+  3 failed (missing column, properties, fields and display states).
+- Passed-order-by fix: backend 2 failed, 10 passed (`test_order_timing_properties`
+  for a past order-by date and `test_passed_order_by_date_is_too_late_even_when_days_match_lead_time`).
 No existing tests were edited.
 
 ## Verification
-- `uv run --env-file .env pytest -q`: 132 passed, 4 skipped, 1 warning
-- `uv run ruff check .`: passed
+- `pytest -q` with `MEDSTOCK_POSTGRES_TEST_URL`: 138 passed, 1 warning
+- `ruff check .`: passed
 - `npm --prefix frontend run lint`: passed (existing warnings only)
 - `npm --prefix frontend test`: 9 files, 53 tests passed
 - `npm --prefix frontend run build`: passed

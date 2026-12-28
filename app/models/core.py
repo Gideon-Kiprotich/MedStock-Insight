@@ -379,9 +379,9 @@ class RiskAssessment(Base):
     def order_too_late(self) -> bool | None:
         if self.lead_time_days is None:
             return None
-        if self.days_to_breach is None:
+        if self.order_by_date is None:
             return False
-        return self.days_to_breach < self.lead_time_days
+        return self.order_by_date < date.today()
 
 
 class RedistributionRecommendation(Base):
