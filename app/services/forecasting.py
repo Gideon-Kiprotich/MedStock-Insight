@@ -227,7 +227,14 @@ def _rf_features(series: list[float], index: int, start_date: date = date(2024, 
     ]
 
 
-def _random_forest_predict(values: list[float], horizon: int, start_date: date = date(2024, 1, 1)) -> ForecastResult:
+def _random_forest_predict(
+    values: list[float],
+    horizon: int,
+    start_date: date = date(2024, 1, 1),
+    *,
+    compute_bounds: bool = True,
+    n_jobs: int = -1,
+) -> ForecastResult:
     if RandomForestRegressor is None:
         raise RuntimeError("scikit-learn is required for RANDOM_FOREST forecasts")
     if len(values) < 28:
@@ -235,38 +242,50 @@ def _random_forest_predict(values: list[float], horizon: int, start_date: date =
 
     holdout = min(7, max(3, len(values) // 8))
     split = len(values) - holdout
-    train_values = values[:split]
-
-    x_train = [_rf_features(train_values, i, start_date) for i in range(28, len(train_values))]
-    y_train = train_values[28:]
-    if not x_train:
+    if split <= 28:
         raise ValueError("Insufficient observations after feature construction")
 
-    model = RandomForestRegressor(
-        n_estimators=200,
-        max_depth=12,
-        min_samples_leaf=2,
-        random_state=42,
-        n_jobs=-1,
-    )
-    model.fit(x_train, y_train)
-
-    eval_history = train_values[:]
+    mae: float | None = None
+    margin = 0.0
     eval_predictions: list[float] = []
-    for idx in range(split, len(values)):
-        pred = max(0.0, float(model.predict([_rf_features(eval_history, len(eval_history), start_date)])[0]))
-        eval_predictions.append(pred)
-        eval_history.append(values[idx])
-    mae = mean(abs(a - p) for a, p in zip(values[split:], eval_predictions))
+    if compute_bounds:
+        train_values = values[:split]
+
+        x_train = [_rf_features(train_values, i, start_date) for i in range(28, len(train_values))]
+        y_train = train_values[28:]
+        if not x_train:
+            raise ValueError("Insufficient observations after feature construction")
+
+        model = RandomForestRegressor(
+            n_estimators=200,
+            max_depth=12,
+            min_samples_leaf=2,
+            random_state=42,
+            n_jobs=n_jobs,
+        )
+        model.fit(x_train, y_train)
+
+        eval_history = train_values[:]
+        for idx in range(split, len(values)):
+            pred = max(0.0, float(model.predict([_rf_features(eval_history, len(eval_history), start_date)])[0]))
+            eval_predictions.append(pred)
+            eval_history.append(values[idx])
+        mae = mean(abs(a - p) for a, p in zip(values[split:], eval_predictions))
+
+        residuals = [a - p for a, p in zip(values[split:], eval_predictions)]
+        residual_std = pstdev(residuals) if len(residuals) > 1 else 0.0
+        margin = 1.96 * residual_std
 
     full_x = [_rf_features(values, i, start_date) for i in range(28, len(values))]
     full_y = values[28:]
+    if not full_x:
+        raise ValueError("Insufficient observations after feature construction")
     full_model = RandomForestRegressor(
         n_estimators=200,
         max_depth=12,
         min_samples_leaf=2,
         random_state=42,
-        n_jobs=-1,
+        n_jobs=n_jobs,
     )
     full_model.fit(full_x, full_y)
 
@@ -277,20 +296,36 @@ def _random_forest_predict(values: list[float], horizon: int, start_date: date =
         predictions.append(pred)
         history.append(pred)
 
-    residuals = [a - p for a, p in zip(values[split:], eval_predictions)]
-    residual_std = pstdev(residuals) if len(residuals) > 1 else 0.0
-    margin = 1.96 * residual_std
+    if compute_bounds:
+        return ForecastResult(
+            predictions=[(date.today(), value, max(0.0, value - margin), value + margin) for value in predictions],
+            mae=mae,
+        )
     return ForecastResult(
-        predictions=[(date.today(), value, max(0.0, value - margin), value + margin) for value in predictions],
-        mae=mae,
+        predictions=[(date.today(), value, None, None) for value in predictions],
+        mae=None,
     )
 
 
-def _forecast_result(values: list[float], model_code: ForecastModelCode, horizon: int, start_date: date = date(2024, 1, 1)) -> ForecastResult:
+def _forecast_result(
+    values: list[float],
+    model_code: ForecastModelCode,
+    horizon: int,
+    start_date: date = date(2024, 1, 1),
+    *,
+    compute_bounds: bool = True,
+    n_jobs: int = -1,
+) -> ForecastResult:
     if model_code == ForecastModelCode.MOVING_AVERAGE_7D:
         return _moving_average_predict(values, horizon)
     if model_code == ForecastModelCode.RANDOM_FOREST:
-        return _random_forest_predict(values, horizon, start_date)
+        return _random_forest_predict(
+            values,
+            horizon,
+            start_date,
+            compute_bounds=compute_bounds,
+            n_jobs=n_jobs,
+        )
     raise ValueError(f"Unsupported model: {model_code}")
 
 
