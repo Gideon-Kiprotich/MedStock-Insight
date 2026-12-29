@@ -366,6 +366,8 @@ class RiskAssessment(Base):
     safety_stock: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     reorder_point: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     incoming_stock_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    transfer_in_quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    transfer_out_quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     forecast_horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
     calculation_version: Mapped[str] = mapped_column(String(50), nullable=False)
     lead_time_days: Mapped[int | None] = mapped_column(Integer, nullable=True)

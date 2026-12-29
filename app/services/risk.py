@@ -20,11 +20,14 @@ from app.models.core import (
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseOrderStatus,
+    RedistributionTransfer,
+    RedistributionTransferStatus,
     RiskAssessment,
     RiskLevel,
 )
 
-CALCULATION_VERSION = "1.1"
+CALCULATION_VERSION = "1.2"
+TRANSFER_TRANSIT_DAYS = 2
 CRITICAL_BREACH_DAYS = 5
 HIGH_BREACH_DAYS = 10
 MEDIUM_BREACH_DAYS = 15
@@ -40,7 +43,67 @@ class RiskCalculation:
     projected_stockout_date: date | None
     projected_shortage_units: Decimal
     incoming_stock_quantity: Decimal
+    transfer_in_quantity: Decimal
+    transfer_out_quantity: Decimal
     minimum_projected_stock: Decimal
+
+
+def get_transfer_schedules(
+    db: Session,
+    facility_id: UUID,
+    medicine_id: UUID,
+    today: date,
+    forecast_start: date,
+    forecast_end: date,
+) -> tuple[list[tuple[date, Decimal]], list[tuple[date, Decimal]]]:
+    """Return open incoming transfer arrivals and reserved outgoing quantities."""
+    rows = db.execute(
+        select(
+            RedistributionTransfer.source_facility_id,
+            RedistributionTransfer.destination_facility_id,
+            RedistributionTransfer.status,
+            RedistributionTransfer.quantity,
+            RedistributionTransfer.dispatched_at,
+        ).where(
+            RedistributionTransfer.medicine_id == medicine_id,
+            (RedistributionTransfer.source_facility_id == facility_id)
+            | (RedistributionTransfer.destination_facility_id == facility_id),
+            RedistributionTransfer.status.in_(
+                (
+                    RedistributionTransferStatus.APPROVED,
+                    RedistributionTransferStatus.IN_TRANSIT,
+                )
+            ),
+        )
+    ).all()
+    incoming_by_date: dict[date, Decimal] = {}
+    outgoing_total = Decimal("0")
+    tomorrow = today + timedelta(days=1)
+    for source_id, destination_id, status, quantity, dispatched_at in rows:
+        amount = Decimal(quantity)
+        if amount <= 0:
+            continue
+        if source_id == facility_id and status == RedistributionTransferStatus.APPROVED:
+            outgoing_total += amount
+        if destination_id != facility_id:
+            continue
+        if status == RedistributionTransferStatus.APPROVED:
+            arrival = today + timedelta(days=TRANSFER_TRANSIT_DAYS)
+        else:
+            dispatch_date = dispatched_at.date() if dispatched_at is not None else today
+            arrival = max(
+                dispatch_date + timedelta(days=TRANSFER_TRANSIT_DAYS),
+                tomorrow,
+            )
+        arrival = max(arrival, forecast_start)
+        if arrival > forecast_end:
+            continue
+        incoming_by_date[arrival] = incoming_by_date.get(arrival, Decimal("0")) + amount
+    incoming_schedule = sorted(incoming_by_date.items())
+    outgoing_schedule = (
+        [(forecast_start, outgoing_total)] if outgoing_total > 0 else []
+    )
+    return incoming_schedule, outgoing_schedule
 
 
 def classify_risk(days_to_breach: int | None, currently_out_of_stock: bool) -> RiskLevel:
@@ -64,11 +127,23 @@ def calculate_risk(
     safety_stock: Decimal,
     forecast_points: list[tuple[date, Decimal]],
     incoming_schedule: list[tuple[date, Decimal]] | None = None,
+    transfer_in_schedule: list[tuple[date, Decimal]] | None = None,
+    outgoing_schedule: list[tuple[date, Decimal]] | None = None,
 ) -> RiskCalculation:
     incoming_schedule = incoming_schedule or []
     incoming_by_date: dict[date, Decimal] = {}
     for delivery_date, quantity in incoming_schedule:
         incoming_by_date[delivery_date] = incoming_by_date.get(delivery_date, Decimal("0")) + quantity
+    transfer_in_by_date: dict[date, Decimal] = {}
+    for delivery_date, quantity in transfer_in_schedule or []:
+        transfer_in_by_date[delivery_date] = (
+            transfer_in_by_date.get(delivery_date, Decimal("0")) + quantity
+        )
+    outgoing_by_date: dict[date, Decimal] = {}
+    for delivery_date, quantity in outgoing_schedule or []:
+        outgoing_by_date[delivery_date] = (
+            outgoing_by_date.get(delivery_date, Decimal("0")) + quantity
+        )
 
     currently_out = inventory_on_hand <= 0
     current_breach = inventory_on_hand <= safety_stock
@@ -77,11 +152,17 @@ def calculate_risk(
     projected = inventory_on_hand
     minimum_projected = inventory_on_hand
     total_incoming = Decimal("0")
+    total_transfer_in = Decimal("0")
+    total_transfer_out = Decimal("0")
 
     for target_date, demand in forecast_points:
         incoming = incoming_by_date.get(target_date, Decimal("0"))
+        transfer_in = transfer_in_by_date.get(target_date, Decimal("0"))
+        transfer_out = outgoing_by_date.get(target_date, Decimal("0"))
         total_incoming += incoming
-        projected = projected + incoming - demand
+        total_transfer_in += transfer_in
+        total_transfer_out += transfer_out
+        projected = projected + incoming + transfer_in - transfer_out - demand
         minimum_projected = min(minimum_projected, projected)
 
         if breach_date is None and projected <= safety_stock:
@@ -104,6 +185,8 @@ def calculate_risk(
         projected_stockout_date=stockout_date,
         projected_shortage_units=projected_shortage,
         incoming_stock_quantity=total_incoming,
+        transfer_in_quantity=total_transfer_in,
+        transfer_out_quantity=total_transfer_out,
         minimum_projected_stock=minimum_projected,
     )
 
@@ -214,6 +297,14 @@ def generate_risk_assessment(
         for delivery_date, quantity in incoming_rows
         if Decimal(quantity) > 0
     ]
+    transfer_in_schedule, outgoing_schedule = get_transfer_schedules(
+        db,
+        facility_id,
+        medicine_id,
+        today,
+        points[0].target_date,
+        end_date,
+    )
 
     calculation = calculate_risk(
         assessment_date=today,
@@ -221,6 +312,8 @@ def generate_risk_assessment(
         safety_stock=Decimal(policy.safety_stock),
         forecast_points=[(point.target_date, Decimal(point.predicted_demand)) for point in points],
         incoming_schedule=incoming_schedule,
+        transfer_in_schedule=transfer_in_schedule,
+        outgoing_schedule=outgoing_schedule,
     )
 
     assessment = RiskAssessment(
@@ -237,6 +330,8 @@ def generate_risk_assessment(
         safety_stock=Decimal(policy.safety_stock),
         reorder_point=Decimal(policy.reorder_point),
         incoming_stock_quantity=calculation.incoming_stock_quantity,
+        transfer_in_quantity=calculation.transfer_in_quantity,
+        transfer_out_quantity=calculation.transfer_out_quantity,
         forecast_horizon_days=run.horizon_days,
         calculation_version=CALCULATION_VERSION,
         lead_time_days=policy.lead_time_days,

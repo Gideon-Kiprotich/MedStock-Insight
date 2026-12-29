@@ -168,7 +168,15 @@ def risk_explanation(
         ForecastPoint.forecast_run_id == assessment.forecast_run_id
     ).order_by(ForecastPoint.target_date)).all()
     forecast_demand = sum((point.predicted_demand for point in points), 0)
-    projected_end = assessment.inventory_on_hand + assessment.incoming_stock_quantity - forecast_demand
+    transfer_in = assessment.transfer_in_quantity or 0
+    transfer_out = assessment.transfer_out_quantity or 0
+    projected_end = (
+        assessment.inventory_on_hand
+        + assessment.incoming_stock_quantity
+        + transfer_in
+        - transfer_out
+        - forecast_demand
+    )
     recommendations = db.scalars(select(RedistributionRecommendation).where(
         RedistributionRecommendation.destination_risk_assessment_id == assessment.id
     ).order_by(RedistributionRecommendation.created_at.desc())).all()
@@ -198,6 +206,8 @@ def risk_explanation(
         "order_too_late": assessment.order_too_late,
         "risk_level": assessment.risk_level,
         "confirmed_incoming_quantity": assessment.incoming_stock_quantity,
+        "transfer_in_quantity": assessment.transfer_in_quantity,
+        "transfer_out_quantity": assessment.transfer_out_quantity,
         "projected_shortage": assessment.projected_shortage_units,
         "feasible_donor_facility_id": donor.facility_id if donor else None,
         "feasible_donor_surplus": donor.available_surplus if donor else None,

@@ -241,6 +241,8 @@ export interface RiskExplanation {
   order_too_late?: boolean | null;
   risk_level: RiskLevel;
   confirmed_incoming_quantity: number;
+  transfer_in_quantity?: number | null;
+  transfer_out_quantity?: number | null;
   projected_shortage: number;
   feasible_donor_facility_id: string | null;
   feasible_donor_surplus: number | null;
@@ -298,6 +300,8 @@ export interface RiskAssessment {
   inventory_on_hand: number;
   safety_stock: number;
   reorder_point: number;
+  transfer_in_quantity?: number | null;
+  transfer_out_quantity?: number | null;
 }
 
 export interface RedistributionRecommendation {
