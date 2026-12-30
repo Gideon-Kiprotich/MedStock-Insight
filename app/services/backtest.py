@@ -63,6 +63,8 @@ CSV_COLUMNS = (
     "actual_days_to_breach",
     "predicted_shortage",
     "actual_shortage",
+    "predicted_demand",
+    "actual_demand",
 )
 
 
@@ -84,6 +86,8 @@ class BacktestRow:
     actual_days_to_breach: int | None
     predicted_shortage: float
     actual_shortage: float
+    predicted_demand: float
+    actual_demand: float
 
 
 @dataclass(frozen=True)
@@ -120,6 +124,7 @@ class _CaseWork:
     actual_breach: bool
     actual_days_to_breach: int | None
     actual_shortage: float
+    actual_demand: float
 
 
 def normalize_methods(methods: Iterable[str] | str) -> tuple[str, ...]:
@@ -380,6 +385,7 @@ def _prepare_series_cases(
                 actual_breach=actual_days is not None,
                 actual_days_to_breach=actual_days,
                 actual_shortage=actual_shortage,
+                actual_demand=sum(actual_demands),
             )
         )
     return cases, skipped_windows, skipped_censored, skipped_insufficient
@@ -387,13 +393,13 @@ def _prepare_series_cases(
 
 def _predict_series_cases(
     payload: tuple[tuple[str, ...], tuple[_CaseWork, ...]]
-) -> list[list[tuple[str, int | None, float]] | None]:
+) -> list[list[tuple[str, int | None, float, float]] | None]:
     selected_methods, cases = payload
-    results: list[list[tuple[str, int | None, float]] | None] = []
+    results: list[list[tuple[str, int | None, float, float]] | None] = []
     for case in cases:
         history_values = list(case.history_values)
         history_dates = case.history_dates
-        predictions: list[tuple[str, int | None, float]] = []
+        predictions: list[tuple[str, int | None, float, float]] = []
         try:
             for method in selected_methods:
                 if method == "rop":
@@ -414,7 +420,14 @@ def _predict_series_cases(
                 predicted_days, predicted_shortage = _trajectory_metrics(
                     case.stock, case.safety_stock, predicted_demands
                 )
-                predictions.append((method, predicted_days, predicted_shortage))
+                predictions.append(
+                    (
+                        method,
+                        predicted_days,
+                        predicted_shortage,
+                        sum(predicted_demands),
+                    )
+                )
         except ValueError:
             results.append(None)
         else:
@@ -487,7 +500,7 @@ def run_backtest(
                 skipped_windows += 1
                 skipped_insufficient_history += 1
                 continue
-            for method, predicted_days, predicted_shortage in predictions:
+            for method, predicted_days, predicted_shortage, predicted_demand in predictions:
                 rows.append(
                     BacktestRow(
                         facility_id=spec.facility_id,
@@ -506,6 +519,8 @@ def run_backtest(
                         actual_days_to_breach=case.actual_days_to_breach,
                         predicted_shortage=predicted_shortage,
                         actual_shortage=case.actual_shortage,
+                        predicted_demand=predicted_demand,
+                        actual_demand=case.actual_demand,
                     )
                 )
         if progress is not None:
@@ -551,6 +566,8 @@ def write_csv(result: BacktestResult, path: str | Path) -> int:
                     ),
                     "predicted_shortage": round(row.predicted_shortage, 6),
                     "actual_shortage": round(row.actual_shortage, 6),
+                    "predicted_demand": round(row.predicted_demand, 6),
+                    "actual_demand": round(row.actual_demand, 6),
                 }
             )
     return len(result.rows)
