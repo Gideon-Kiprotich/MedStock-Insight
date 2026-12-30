@@ -148,7 +148,7 @@ def warning_days_metrics(rows: list[BacktestRow], method: str) -> WarningDaysMet
     # An event is one series (facility + medicine) and one actual breach date.
     events: dict[tuple[UUID, UUID, date], list[date]] = defaultdict(list)
     for row in rows:
-        if row.method != method or not row.actual_breach:
+        if row.method != method or row.already_below or not row.actual_breach:
             continue
         if row.actual_days_to_breach is None:
             continue

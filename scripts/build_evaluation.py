@@ -12,10 +12,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db.session import SessionLocal
-from app.models.core import Facility
+from app.models.core import (
+    Facility,
+    InventoryTransaction,
+    InventoryTransactionType,
+)
 from app.services.backtest import (
     DEFAULT_DAYS,
     DEFAULT_SEED,
@@ -38,6 +42,7 @@ from app.services.evaluation_report import (
     shortage_error,
     warning_days_metrics,
 )
+from app.services.forecasting import analysis_transaction_filter
 
 MODEL_LABELS = {
     "rop": "ROP",
@@ -86,6 +91,20 @@ def markdown_table(headers: list[str], rows: list[list[str]]) -> str:
     for row in rows:
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines)
+
+
+def consumption_date_range(db) -> tuple[date | None, date | None]:
+    first, last = db.execute(
+        select(
+            func.min(InventoryTransaction.transaction_date),
+            func.max(InventoryTransaction.transaction_date),
+        ).where(
+            InventoryTransaction.transaction_type
+            == InventoryTransactionType.CONSUMPTION,
+            analysis_transaction_filter(),
+        )
+    ).one()
+    return first, last
 
 
 def case_count(result: BacktestResult) -> int:
@@ -384,6 +403,10 @@ def build_markdown(
     forecast_metrics: list[dict],
     *,
     report_date: date,
+    as_of: date,
+    first_consumption_date: date | None,
+    last_consumption_date: date | None,
+    seed_command: str,
     days: int,
     sample_size: int,
     seed: int,
@@ -396,6 +419,16 @@ def build_markdown(
     lines.append("# Phase 14 Evaluation Results")
     lines.append("")
     lines.append(f"- **Date:** {report_date.isoformat()}")
+    lines.append(f"- **As-of date:** {as_of.isoformat()}")
+    lines.append(
+        "- **First consumption date:** "
+        f"{first_consumption_date.isoformat() if first_consumption_date else 'n/a'}"
+    )
+    lines.append(
+        "- **Last consumption date:** "
+        f"{last_consumption_date.isoformat() if last_consumption_date else 'n/a'}"
+    )
+    lines.append(f"- **Seed command:** `{seed_command}`")
     lines.append(
         f"- **Seeds:** series sample seed `{seed}`; bootstrap seed `{bootstrap_seed}` "
         f"({bootstrap_rounds} rounds)"
@@ -415,11 +448,13 @@ def build_markdown(
     lines.append("")
     lines.append("```sh")
     lines.append("uv sync --extra dev --extra report")
+    lines.append(seed_command)
     lines.append(
         f"uv run --env-file .env python scripts/build_evaluation.py "
-        f"--out-dir docs/evaluation --days {days} --sample-size {sample_size} "
-        f"--seed {seed} --bootstrap-seed {bootstrap_seed} "
-        f"--rounds {bootstrap_rounds} --workers {workers}"
+        f"--out-dir docs/evaluation --as-of {as_of.isoformat()} --days {days} "
+        f"--sample-size {sample_size} --seed {seed} "
+        f"--bootstrap-seed {bootstrap_seed} --rounds {bootstrap_rounds} "
+        f"--workers {workers}"
     )
     lines.append("```")
     lines.append("")
@@ -432,17 +467,20 @@ def build_markdown(
     lines.append("```sh")
     lines.append(
         f"# Run a: all series, step 7, all three methods\n"
-        f"uv run --env-file .env python scripts/run_backtest.py --days {days} "
+        f"uv run --env-file .env python scripts/run_backtest.py "
+        f"--as-of {as_of.isoformat()} --days {days} "
         f"--step 7 --methods rop ma7 random_forest --out /tmp/medstock-run-a.csv"
     )
     lines.append(
         f"# Run b: all series, step 1, rop and ma7\n"
-        f"uv run --env-file .env python scripts/run_backtest.py --days {days} "
+        f"uv run --env-file .env python scripts/run_backtest.py "
+        f"--as-of {as_of.isoformat()} --days {days} "
         f"--step 1 --methods rop ma7 --out /tmp/medstock-run-b.csv"
     )
     lines.append(
         f"# Run c: seeded {sample_size}-series sample, step 1, all three methods\n"
-        f"uv run --env-file .env python scripts/run_backtest.py --days {days} "
+        f"uv run --env-file .env python scripts/run_backtest.py "
+        f"--as-of {as_of.isoformat()} --days {days} "
         f"--step 1 --methods rop ma7 random_forest --max-series {sample_size} "
         f"--seed {seed} --out /tmp/medstock-run-c.csv"
     )
@@ -760,6 +798,11 @@ def build_markdown(
         "runs."
     )
     lines.append(
+        "- Shortage and coverage totals add quantities across medicines and therefore "
+        "mix medicine units; they are aggregate simulation indicators, not "
+        "unit-normalised physical totals."
+    )
+    lines.append(
         "- Raw CSV outputs are written only to temporary paths if the reference CLI "
         "commands are run and are not committed."
     )
@@ -774,6 +817,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=Path("docs/evaluation"),
         help="Directory for results.md and PNG charts (default: docs/evaluation)",
+    )
+    parser.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        default=date.today(),
+        help="Last day of the backtest and forecast error window (default: today)",
     )
     parser.add_argument(
         "--days",
@@ -811,6 +860,11 @@ def main(argv: list[str] | None = None) -> int:
         default=min(8, os.cpu_count() or 1),
         help="Parallel worker processes for Random Forest forecasts (default: up to 8)",
     )
+    parser.add_argument(
+        "--seed-command",
+        default=None,
+        help="Seed command recorded in results.md (default: scripts/seed.py --as-of AS_OF)",
+    )
     args = parser.parse_args(argv)
     if args.days < 0:
         parser.error("--days must be non-negative")
@@ -822,6 +876,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--workers must be at least 1")
 
     report_date = date.today()
+    seed_command = args.seed_command or (
+        "uv run --env-file .env python scripts/seed.py "
+        f"--as-of {args.as_of.isoformat()}"
+    )
     started_all = time.perf_counter()
     run_specs = [
         (
@@ -852,6 +910,7 @@ def main(argv: list[str] | None = None) -> int:
     summaries: list[RunSummary] = []
     forecast_metrics: list[dict] = []
     with SessionLocal() as db:
+        first_consumption_date, last_consumption_date = consumption_date_range(db)
         eligible_ids = set(
             db.scalars(
                 select(Facility.id).where(
@@ -862,7 +921,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         print("Computing existing MA7 vs Random Forest forecast error...", flush=True)
         forecast_started = time.perf_counter()
-        forecast_metrics = forecast_error_metrics(db, workers=args.workers)
+        forecast_metrics = forecast_error_metrics(
+            db, end=args.as_of, workers=args.workers
+        )
         print(
             f"Forecast error evaluation finished in "
             f"{time.perf_counter() - forecast_started:.2f}s",
@@ -871,8 +932,8 @@ def main(argv: list[str] | None = None) -> int:
         for key, description, step, methods, max_series, all_series in run_specs:
             started = time.perf_counter()
             print(
-                f"Starting run {key}: {description}, days={args.days}, "
-                f"step={step}, methods={','.join(methods)}, "
+                f"Starting run {key}: {description}, as_of={args.as_of}, "
+                f"days={args.days}, step={step}, methods={','.join(methods)}, "
                 f"max_series={max_series}, seed={args.seed}",
                 flush=True,
             )
@@ -898,6 +959,7 @@ def main(argv: list[str] | None = None) -> int:
                 methods=methods,
                 max_series=max_series,
                 seed=args.seed,
+                today=args.as_of,
                 workers=args.workers,
                 progress=progress,
             )
@@ -929,6 +991,10 @@ def main(argv: list[str] | None = None) -> int:
         summaries,
         forecast_metrics,
         report_date=report_date,
+        as_of=args.as_of,
+        first_consumption_date=first_consumption_date,
+        last_consumption_date=last_consumption_date,
+        seed_command=seed_command,
         days=args.days,
         sample_size=args.sample_size,
         seed=args.seed,

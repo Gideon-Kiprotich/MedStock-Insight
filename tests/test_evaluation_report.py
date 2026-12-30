@@ -323,6 +323,31 @@ def test_warning_days_groups_events_by_series_and_breach_date():
     assert empty.median_days is None
 
 
+def test_warning_days_ignores_already_below_rows():
+    metrics = warning_days_metrics(
+        [
+            make_row(
+                already_below=True,
+                warned=True,
+                actual_breach=True,
+                actual_days_to_breach=0,
+            ),
+            make_row(
+                facility_id=uid(2),
+                already_below=True,
+                warned=True,
+                actual_breach=True,
+                actual_days_to_breach=0,
+            ),
+        ],
+        "rop",
+    )
+    assert metrics.detected == 0
+    assert metrics.missed == 0
+    assert metrics.mean_days is None
+    assert metrics.median_days is None
+
+
 def test_bootstrap_intervals_hand_calculated_and_repeatable():
     constant_rows = []
     for facility in (uid(1), uid(2)):
@@ -598,3 +623,163 @@ def test_forecast_error_metrics_read_only_and_matches_existing_models(db):
         assert item["mae"] is not None
         assert item["rmse"] is not None
         assert item["wape"] is not None
+
+
+def test_run_backtest_cli_as_of_sets_backtest_last_day(monkeypatch, tmp_path):
+    from scripts import run_backtest as run_backtest_cli
+
+    class DummySession:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *args):
+            return False
+
+    class DummyResult:
+        rows = []
+        series_count = 0
+        skipped_windows = 0
+        skipped_censored_windows = 0
+        skipped_insufficient_history = 0
+
+    captured = {}
+
+    def fake_run_backtest(db, **kwargs):
+        captured.update(kwargs)
+        return DummyResult()
+
+    monkeypatch.setattr(run_backtest_cli, "SessionLocal", lambda: DummySession())
+    monkeypatch.setattr(run_backtest_cli, "run_backtest", fake_run_backtest)
+    monkeypatch.setattr(run_backtest_cli, "write_csv", lambda result, path: 0)
+
+    assert (
+        run_backtest_cli.main(
+            [
+                "--days",
+                "7",
+                "--step",
+                "7",
+                "--methods",
+                "rop",
+                "--as-of",
+                "2026-06-15",
+                "--out",
+                str(tmp_path / "out.csv"),
+            ]
+        )
+        == 0
+    )
+    assert captured["today"] == date(2026, 6, 15)
+
+    captured.clear()
+    assert (
+        run_backtest_cli.main(
+            [
+                "--days",
+                "7",
+                "--step",
+                "7",
+                "--methods",
+                "rop",
+                "--out",
+                str(tmp_path / "out.csv"),
+            ]
+        )
+        == 0
+    )
+    assert captured["today"] == date.today()
+
+
+def test_build_evaluation_cli_as_of_sets_backtest_and_forecast_window(
+    monkeypatch, tmp_path
+):
+    from app.services.backtest import BacktestResult
+    from scripts import build_evaluation as build_eval
+
+    class DummyScalars:
+        def all(self):
+            return [uid(1)]
+
+    class DummyDb:
+        def scalars(self, *args):
+            return DummyScalars()
+
+    class DummySession:
+        def __enter__(self):
+            return DummyDb()
+
+        def __exit__(self, *args):
+            return False
+
+    as_of = date(2026, 6, 15)
+    backtest_calls = []
+    forecast_calls = []
+
+    def fake_run_backtest(db, **kwargs):
+        backtest_calls.append(kwargs)
+        methods = tuple(kwargs["methods"])
+        return BacktestResult(
+            rows=[
+                make_row(
+                    method=method,
+                    as_of_date=kwargs["today"],
+                    warned=False,
+                    actual_breach=False,
+                )
+                for method in methods
+            ],
+            skipped_windows=0,
+            skipped_censored_windows=0,
+            skipped_insufficient_history=0,
+            series_count=1,
+            as_of_dates=(kwargs["today"],),
+            methods=methods,
+        )
+
+    def fake_forecast_error_metrics(db, **kwargs):
+        forecast_calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr(build_eval, "SessionLocal", lambda: DummySession())
+    monkeypatch.setattr(
+        build_eval,
+        "consumption_date_range",
+        lambda db: (date(2024, 1, 1), as_of),
+    )
+    monkeypatch.setattr(build_eval, "forecast_error_metrics", fake_forecast_error_metrics)
+    monkeypatch.setattr(build_eval, "run_backtest", fake_run_backtest)
+    monkeypatch.setattr(build_eval, "build_charts", lambda *args: [])
+
+    assert (
+        build_eval.main(
+            [
+                "--out-dir",
+                str(tmp_path),
+                "--as-of",
+                as_of.isoformat(),
+                "--days",
+                "30",
+                "--sample-size",
+                "1",
+                "--seed",
+                "123",
+                "--bootstrap-seed",
+                "456",
+                "--rounds",
+                "10",
+                "--workers",
+                "1",
+            ]
+        )
+        == 0
+    )
+    assert forecast_calls == [{"end": as_of, "workers": 1}]
+    assert len(backtest_calls) == 3
+    assert all(call["today"] == as_of for call in backtest_calls)
+    markdown = (tmp_path / "results.md").read_text(encoding="utf-8")
+    assert "**As-of date:** 2026-06-15" in markdown
+    assert "**First consumption date:** 2024-01-01" in markdown
+    assert "**Last consumption date:** 2026-06-15" in markdown
+    assert "scripts/seed.py --as-of 2026-06-15" in markdown
+    assert "--as-of 2026-06-15" in markdown
+    assert "mix medicine units" in markdown
