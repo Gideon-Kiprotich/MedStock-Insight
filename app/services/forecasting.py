@@ -233,7 +233,7 @@ def _random_forest_predict(
     start_date: date = date(2024, 1, 1),
     *,
     compute_bounds: bool = True,
-    n_jobs: int = -1,
+    n_jobs: int = 1,
 ) -> ForecastResult:
     if RandomForestRegressor is None:
         raise RuntimeError("scikit-learn is required for RANDOM_FOREST forecasts")
@@ -314,7 +314,7 @@ def _forecast_result(
     start_date: date = date(2024, 1, 1),
     *,
     compute_bounds: bool = True,
-    n_jobs: int = -1,
+    n_jobs: int = 1,
 ) -> ForecastResult:
     if model_code == ForecastModelCode.MOVING_AVERAGE_7D:
         return _moving_average_predict(values, horizon)

@@ -56,6 +56,7 @@ pairs fail.
 - `frontend/src/pages/StockoutRiskPage.tsx`
 - `tests/test_refresh_jobs.py` (new)
 - `tests/test_refresh_postgres.py` (new)
+- `tests/test_refresh_fix.py` (new, follow-up fix)
 - `frontend/src/test/refresh-jobs.test.tsx` (new)
 - `docs/phases/phase-15-refresh-all.md` (this file)
 
@@ -91,9 +92,23 @@ Unable to find role="button" and name "Refresh all"
 Unable to find an element with the text: 120 of 248, 3 failed
 ```
 
+Follow-up fix failing-first (`tests/test_refresh_fix.py`) before the fix:
+```text
+tests/test_refresh_fix.py:89: in test_latest_recovers_stale_running_job_and_allows_new_start
+    assert body["status"] == "failed"
+E   AssertionError: assert 'running' == 'failed'
+
+tests/test_refresh_fix.py:143: in test_operational_random_forest_defaults_to_single_job_and_keeps_values
+    assert signature(forecasting._random_forest_predict).parameters["n_jobs"].default == 1
+E   AssertionError: assert -1 == 1
+
+2 failed, 1 passed
+```
+
 Test counts after implementation:
-- Backend full suite with `MEDSTOCK_POSTGRES_TEST_URL`: **200 passed**
-  (includes 11 SQLite refresh tests and 1 PostgreSQL concurrent-start test).
+- Backend full suite with `MEDSTOCK_POSTGRES_TEST_URL`: **203 passed**
+  (includes 11 SQLite refresh tests, 1 PostgreSQL concurrent-start test, and
+  3 follow-up fix tests).
 - Frontend full suite: **61 passed** across 12 test files (4 new refresh tests).
 
 ## Verification Results
@@ -124,6 +139,46 @@ horizon 30 days and fixed 90-day lookback:
 
 The Random Forest run is dominated by training and evaluating a 200-tree model
 for each pair and is therefore much slower than the moving-average run.
+
+## Follow-up Fix: Stale Recovery on Latest and Random Forest `n_jobs`
+### Problem
+After a server restart, a running refresh job could remain `running` until
+another job was started; opening the Risk page only called
+`GET /api/v1/refresh-jobs/latest`, so the stale job stayed stuck and the Refresh
+all button stayed disabled. Separately, the operational Random Forest forecast
+path defaulted to `n_jobs=-1`, which was much slower for the small per-pair
+series than single-job execution.
+
+### Change
+- `GET /api/v1/refresh-jobs/latest` now calls `recover_stale_jobs(db)` before
+  reading the latest job, so a job with no update for 10+ minutes is marked
+  failed (with a finish audit event) and the UI/button can proceed. Fresh
+  running jobs remain unchanged.
+- The operational Random Forest helpers `_random_forest_predict` and
+  `_forecast_result` now default `n_jobs` to `1` instead of `-1`.
+- Added `tests/test_refresh_fix.py` covering stale recovery via latest (followed
+  by a successful new start), fresh-running-job preservation, and identical
+  Random Forest forecast values/bounds/MAE between `n_jobs=-1` and `n_jobs=1`
+  plus default assertions.
+
+### Verification of Fix
+- Backend: **203 passed** with `MEDSTOCK_POSTGRES_TEST_URL`.
+- `ruff check .`: passed.
+- Frontend lint, tests (**61 passed**), and build: passed.
+
+### Random Forest Timing Before/After
+Timed synchronously on the same disposable seeded PostgreSQL database
+`medstock_phase15_fix_timing_20261231` (seeded with
+`scripts/seed.py --as-of 2026-12-31`, 248 eligible policies), default horizon 30
+days, fixed 90-day lookback:
+
+| Setting | `n_jobs` | Total | Succeeded | Failed | Wall time |
+|---|---:|---:|---:|---:|---:|
+| Before | `-1` | 248 | 248 | 0 | 1541.200 s (~25.7 min) |
+| After | `1` | 248 | 248 | 0 | 521.694 s (~8.7 min) |
+
+The `n_jobs=1` change was retained because it reduced runtime by about 66%
+(2.95× faster) while producing identical forecast values.
 
 ## Known Limitations
 - The implementation assumes a **single server process**. Background workers run

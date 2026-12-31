@@ -11,6 +11,7 @@ from app.services.refresh import (
     create_refresh_job,
     get_latest_refresh_job,
     launch_refresh_worker,
+    recover_stale_jobs,
 )
 
 router = APIRouter(prefix="/refresh-jobs", tags=["Refresh Jobs"])
@@ -43,6 +44,7 @@ def read_latest_refresh_job(
         Depends(require_roles(RoleCode.ADMINISTRATOR, RoleCode.SUPPLY_CHAIN_MANAGER)),
     ],
 ) -> RefreshJobResponse:
+    recover_stale_jobs(db)
     job = get_latest_refresh_job(db)
     if job is None:
         raise HTTPException(status_code=404, detail="No refresh job has been run")
