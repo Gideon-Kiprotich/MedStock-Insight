@@ -5,6 +5,7 @@ import argparse
 import os
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -54,6 +55,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Random seed used with --max-series",
     )
     parser.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        default=date.today(),
+        help="Last day of the backtest (default: today)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=Path("/tmp/medstock-backtest.csv"),
@@ -81,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.perf_counter()
     print(
-        f"Starting backtest: days={args.days}, step={args.step}, "
+        f"Starting backtest: as_of={args.as_of}, days={args.days}, step={args.step}, "
         f"methods={','.join(methods)}, max_series={args.max_series}, seed={args.seed}, "
         f"workers={args.workers}",
         flush=True,
@@ -101,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             methods=methods,
             max_series=args.max_series,
             seed=args.seed,
+            today=args.as_of,
             workers=args.workers,
             progress=progress,
         )
