@@ -337,6 +337,7 @@ def generate_forecast(
     horizon_days: int,
     lookback_days: int,
     as_of: date | None = None,
+    commit: bool = True,
 ) -> ForecastRun:
     facility = db.get(Facility, facility_id)
     medicine = db.get(Medicine, medicine_id)
@@ -442,8 +443,10 @@ def generate_forecast(
                 upper_bound=Decimal(str(round(upper, 4))) if upper is not None else None,
             )
         )
-    db.commit()
-    db.refresh(run)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(run)
     return run
 
 

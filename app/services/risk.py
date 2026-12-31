@@ -249,7 +249,7 @@ def usable_forecast_points(db: Session, run: ForecastRun, today: date) -> list[F
 
 def generate_risk_assessment(
     db: Session, facility_id: UUID, medicine_id: UUID, forecast_run_id: UUID | None = None,
-    assessment_date: date | None = None,
+    assessment_date: date | None = None, commit: bool = True,
 ) -> RiskAssessment:
     facility = db.scalar(select(Facility).where(Facility.id == facility_id, Facility.is_active.is_(True)))
     medicine = db.scalar(select(Medicine).where(Medicine.id == medicine_id, Medicine.is_active.is_(True)))
@@ -337,6 +337,8 @@ def generate_risk_assessment(
         lead_time_days=policy.lead_time_days,
     )
     db.add(assessment)
-    db.commit()
-    db.refresh(assessment)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(assessment)
     return assessment

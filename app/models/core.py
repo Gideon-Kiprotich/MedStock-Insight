@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -13,12 +13,14 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy import Uuid as UUID
@@ -50,6 +52,12 @@ class ForecastModelCode(str, enum.Enum):
 class ForecastRunStatus(str, enum.Enum):
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+
+
+class RefreshJobStatus(str, enum.Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
 
 
 class PurchaseOrderStatus(str, enum.Enum):
@@ -550,6 +558,50 @@ class AnalyticalExperiment(Base):
     context: Mapped[dict] = mapped_column(JSON)
     result: Mapped[dict] = mapped_column(JSON)
     fingerprint: Mapped[str] = mapped_column(String(64))
+
+
+class RefreshJob(Base):
+    """Progress of a background refresh of all active facility-medicine pairs."""
+
+    __tablename__ = "refresh_jobs"
+    __table_args__ = (
+        Index(
+            "uq_refresh_jobs_running",
+            "status",
+            unique=True,
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    status: Mapped[RefreshJobStatus] = mapped_column(
+        SAEnum(
+            RefreshJobStatus,
+            name="refresh_job_status",
+            native_enum=False,
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            validate_strings=True,
+        ),
+        nullable=False,
+        default=RefreshJobStatus.RUNNING,
+    )
+    model: Mapped[str] = mapped_column(String(50), nullable=False)
+    horizon: Mapped[int] = mapped_column(Integer, nullable=False)
+    total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    succeeded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failure_reasons: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    started_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SystemSetting(Base):

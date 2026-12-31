@@ -1,9 +1,9 @@
 import { medicineLabel } from '../utils/labels';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
-import type { Facility, Medicine, RiskAssessment, RiskExplanation, RiskLevel } from '../types/api';
+import type { Facility, Medicine, RefreshJob, RiskAssessment, RiskExplanation, RiskLevel } from '../types/api';
 import { DataBadge } from '../components/common/DataBadge';
-import { AlertTriangle, Filter, Building2, Pill } from 'lucide-react';
+import { AlertTriangle, Filter, Building2, Pill, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { isOfficer, scopeFacilities } from '../utils/access';
 
@@ -22,6 +22,65 @@ export const StockoutRiskPage: React.FC = () => {
   const [explanation, setExplanation] = useState<RiskExplanation | null>(null);
   const [explainLoading, setExplainLoading] = useState(false);
   const [explainError, setExplainError] = useState('');
+  const [refreshJob, setRefreshJob] = useState<RefreshJob | null>(null);
+  const [showRefreshConfirm, setShowRefreshConfirm] = useState(false);
+  const [refreshModel, setRefreshModel] = useState<string>('MOVING_AVERAGE_7D');
+  const [refreshHorizon, setRefreshHorizon] = useState<number>(30);
+  const [refreshError, setRefreshError] = useState('');
+  const [startingRefresh, setStartingRefresh] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const completedJobRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (officer) return;
+    if (typeof api.getSettings !== 'function') return;
+    let cancelled = false;
+    api.getSettings()
+      .then((settings) => {
+        if (!cancelled && settings?.forecast_default_horizon_days) {
+          setRefreshHorizon(settings.forecast_default_horizon_days);
+        }
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [officer]);
+
+  useEffect(() => {
+    if (officer) return;
+    if (typeof api.getLatestRefreshJob !== 'function') return;
+    let cancelled = false;
+    api.getLatestRefreshJob()
+      .then((latest) => {
+        if (!cancelled && latest) setRefreshJob(latest);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [officer]);
+
+  const refreshJobId = refreshJob?.id;
+  const refreshJobStatus = refreshJob?.status;
+
+  useEffect(() => {
+    if (officer || !refreshJobId || refreshJobStatus !== 'running') return;
+    if (typeof api.getLatestRefreshJob !== 'function') return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      api.getLatestRefreshJob()
+        .then((latest) => {
+          if (cancelled || !latest) return;
+          setRefreshJob(latest);
+          if (latest.status !== 'running' && completedJobRef.current !== latest.id) {
+            completedJobRef.current = latest.id;
+            setReloadKey((value) => value + 1);
+          }
+        })
+        .catch(() => undefined);
+    }, 500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [officer, refreshJobId, refreshJobStatus]);
 
   useEffect(() => {
     Promise.all([api.getFacilities(), api.getMedicines()]).then(([fRes, mRes]) => {
@@ -45,7 +104,38 @@ export const StockoutRiskPage: React.FC = () => {
         setError(err.message || 'Risk assessments could not be loaded.');
         setIsLoading(false);
       });
-  }, [selectedFacility, selectedRiskLevel]);
+  }, [selectedFacility, selectedRiskLevel, reloadKey]);
+
+  const startRefresh = async () => {
+    if (startingRefresh) return;
+    setStartingRefresh(true);
+    setRefreshError('');
+    try {
+      const started = await api.startRefreshJob({
+        model_code: refreshModel,
+        horizon_days: refreshHorizon,
+      });
+      completedJobRef.current = null;
+      setRefreshJob(started);
+      setShowRefreshConfirm(false);
+      if (started.status !== 'running') {
+        completedJobRef.current = started.id;
+        setReloadKey((value) => value + 1);
+      }
+    } catch (err: any) {
+      setRefreshError(err.message || 'Refresh could not be started.');
+      if (err?.status === 409 && typeof api.getLatestRefreshJob === 'function') {
+        try {
+          const latest = await api.getLatestRefreshJob();
+          if (latest) setRefreshJob(latest);
+        } catch {
+          // Keep the conflict message visible even if progress cannot be read.
+        }
+      }
+    } finally {
+      setStartingRefresh(false);
+    }
+  };
 
   const explainRisk = async (id: string) => {
     setExplainLoading(true);
@@ -91,8 +181,124 @@ export const StockoutRiskPage: React.FC = () => {
             Deterministic stockout risk analysis based on projected daily inventory trajectories
           </p>
         </div>
-        <DataBadge type="PREDICTED" label="STOCKOUT RISK TAXONOMY" />
+        <div className="flex items-center gap-2">
+          {!officer && (
+            <button
+              type="button"
+              onClick={() => setShowRefreshConfirm(true)}
+              disabled={refreshJob?.status === 'running' || startingRefresh}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-semibold hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh all
+            </button>
+          )}
+          <DataBadge type="PREDICTED" label="STOCKOUT RISK TAXONOMY" />
+        </div>
       </div>
+
+      {!officer && refreshJob && (
+        <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="status" className="font-semibold text-slate-900">
+              {`${refreshJob.succeeded + refreshJob.failed} of ${refreshJob.total}, ${refreshJob.failed} failed`}
+            </div>
+            <span className={`px-2 py-0.5 rounded font-semibold ${
+              refreshJob.status === 'running'
+                ? 'bg-indigo-50 text-indigo-700'
+                : refreshJob.status === 'completed'
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-red-50 text-red-700'
+            }`}>
+              {refreshJob.status === 'running'
+                ? 'Refreshing…'
+                : refreshJob.status === 'completed'
+                  ? 'Refresh complete'
+                  : 'Refresh failed'}
+            </span>
+          </div>
+          <p className="text-slate-500">
+            Model {refreshJob.model}, horizon {refreshJob.horizon} days, 90-day lookback
+          </p>
+          {refreshJob.failure_reasons.length > 0 && (
+            <div className="pt-2 border-t border-slate-200">
+              <p className="font-semibold text-red-700 mb-1">Refresh failures</p>
+              <ul className="space-y-1">
+                {refreshJob.failure_reasons.map((failure, index) => (
+                  <li key={`${failure.facility_id || 'job'}-${failure.medicine_id || index}-${index}`} className="text-red-700">
+                    {failure.facility_id && (
+                      <span className="font-semibold">
+                        {getFacilityName(failure.facility_id)}
+                        {failure.medicine_id ? ` · ${getMedicineName(failure.medicine_id)}: ` : ': '}
+                      </span>
+                    )}
+                    <span>{failure.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+      {refreshError && <p role="alert" className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{refreshError}</p>}
+
+      {!officer && showRefreshConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-950/55 flex items-center justify-center p-4" role="dialog" aria-label="Confirm refresh all">
+          <div className="bg-white rounded-xl shadow-2xl p-6 max-w-md w-full space-y-4">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">Refresh all forecasts and risk assessments</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Refreshes every active facility-medicine pair with a policy using a 90-day lookback.
+                Existing forecasts and risk assessments are kept as history.
+              </p>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label htmlFor="refresh-model" className="block font-semibold text-slate-700 mb-1">Model</label>
+                <select
+                  id="refresh-model"
+                  value={refreshModel}
+                  onChange={(e) => setRefreshModel(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
+                >
+                  <option value="MOVING_AVERAGE_7D">Moving Average (7 days)</option>
+                  <option value="RANDOM_FOREST">Random Forest</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="refresh-horizon" className="block font-semibold text-slate-700 mb-1">Horizon</label>
+                <select
+                  id="refresh-horizon"
+                  value={refreshHorizon}
+                  onChange={(e) => setRefreshHorizon(Number(e.target.value))}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-900"
+                >
+                  <option value={7}>7 days</option>
+                  <option value={14}>14 days</option>
+                  <option value={30}>30 days</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowRefreshConfirm(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={startRefresh}
+                disabled={startingRefresh}
+                className="px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Confirm refresh
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-white border border-slate-200">

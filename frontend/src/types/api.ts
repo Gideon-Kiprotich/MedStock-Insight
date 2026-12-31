@@ -282,6 +282,29 @@ export interface MLModelVersion {
   created_at?: string;
 }
 
+export type RefreshJobStatus = 'running' | 'completed' | 'failed';
+
+export interface RefreshJobFailure {
+  facility_id?: string;
+  medicine_id?: string;
+  reason: string;
+}
+
+export interface RefreshJob {
+  id: string;
+  status: RefreshJobStatus;
+  model: string;
+  horizon: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  failure_reasons: RefreshJobFailure[];
+  started_by?: string | null;
+  started_at: string;
+  updated_at: string;
+  finished_at?: string | null;
+}
+
 export interface RiskAssessment {
   id: string;
   facility_id: string;
