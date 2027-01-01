@@ -14,6 +14,7 @@ from app.api.routes import (
     medicines,
     models,
     redistributions,
+    refresh_jobs,
     risk,
     system_settings,
     transfers,
@@ -49,6 +50,7 @@ app.include_router(system_settings.router, prefix="/api/v1")
 app.include_router(dashboard.router, prefix="/api/v1")
 app.include_router(decision_support.router, prefix="/api/v1")
 app.include_router(experiments.router, prefix="/api/v1")
+app.include_router(refresh_jobs.router, prefix="/api/v1")
 
 
 @app.get("/health", tags=["System"])

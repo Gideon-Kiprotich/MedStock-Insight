@@ -233,7 +233,7 @@ def _random_forest_predict(
     start_date: date = date(2024, 1, 1),
     *,
     compute_bounds: bool = True,
-    n_jobs: int = -1,
+    n_jobs: int = 1,
 ) -> ForecastResult:
     if RandomForestRegressor is None:
         raise RuntimeError("scikit-learn is required for RANDOM_FOREST forecasts")
@@ -314,7 +314,7 @@ def _forecast_result(
     start_date: date = date(2024, 1, 1),
     *,
     compute_bounds: bool = True,
-    n_jobs: int = -1,
+    n_jobs: int = 1,
 ) -> ForecastResult:
     if model_code == ForecastModelCode.MOVING_AVERAGE_7D:
         return _moving_average_predict(values, horizon)
@@ -337,6 +337,7 @@ def generate_forecast(
     horizon_days: int,
     lookback_days: int,
     as_of: date | None = None,
+    commit: bool = True,
 ) -> ForecastRun:
     facility = db.get(Facility, facility_id)
     medicine = db.get(Medicine, medicine_id)
@@ -442,8 +443,10 @@ def generate_forecast(
                 upper_bound=Decimal(str(round(upper, 4))) if upper is not None else None,
             )
         )
-    db.commit()
-    db.refresh(run)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(run)
     return run
 
 

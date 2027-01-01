@@ -18,6 +18,7 @@ import type {
   Medicine,
   RedistributionRecommendation,
   RedistributionTransfer,
+  RefreshJob,
   RiskAssessment,
   SystemSettings,
   TokenResponse,
@@ -250,6 +251,15 @@ export const api = {
   },
 
   getRiskAssessment: (id: string) => request<RiskAssessment>(`/risk-assessments/${id}`),
+
+  // Refresh all forecasts and risk assessments
+  startRefreshJob: (data: { model_code?: string; horizon_days?: number; model?: string; horizon?: number }) =>
+    request<RefreshJob>('/refresh-jobs', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  getLatestRefreshJob: () => request<RefreshJob | null>('/refresh-jobs/latest'),
 
   generateRiskAssessment: (data: { facility_id: string; medicine_id: string; forecast_run_id?: string }) =>
     request<RiskAssessment>('/risk-assessments/generate', {
