@@ -383,6 +383,11 @@ export const StockoutRiskPage: React.FC<StockoutRiskPageProps> = ({ onCreateOrde
                   </td>
                   <td className="py-3 px-4 text-slate-900">
                     <div className="font-bold">{item.inventory_on_hand}</div>
+                    {Number(item.expired_quantity || 0) > 0 && (
+                      <div className="text-[11px] font-semibold text-red-700">
+                        {`Expired stock excluded: ${item.expired_quantity}`}
+                      </div>
+                    )}
                     {item.transfer_in_quantity != null && Number(item.transfer_in_quantity) > 0 && (
                       <div className="text-[11px] font-semibold text-indigo-700">Incoming by transfer: {item.transfer_in_quantity}</div>
                     )}
@@ -426,6 +431,11 @@ export const StockoutRiskPage: React.FC<StockoutRiskPageProps> = ({ onCreateOrde
             <p className="text-sm font-semibold">{getFacilityName(assessments.find((a) => a.id === explanation.assessment_id)?.facility_id || '')} · {getMedicineName(assessments.find((a) => a.id === explanation.assessment_id)?.medicine_id || '')}</p>
             <div className="grid grid-cols-2 gap-3 my-4 text-xs">
               <p>Current stock: <strong>{explanation.current_stock} units</strong></p><p>Safety stock: <strong>{explanation.safety_stock} units</strong></p>
+              {Number(explanation.expired_quantity || 0) > 0 && (
+                <p className="font-semibold text-red-700">
+                  {`Expired stock excluded: ${explanation.expired_quantity}`}
+                </p>
+              )}
               <p>Forecasted demand: <strong>{explanation.forecasted_demand} units / {explanation.forecast_days} days</strong></p>
               <p>Projected inventory: <strong>{explanation.projected_inventory} units</strong></p>
               <p>Days to breach: <strong>{explanation.days_to_breach ?? 'Beyond horizon'}</strong></p>

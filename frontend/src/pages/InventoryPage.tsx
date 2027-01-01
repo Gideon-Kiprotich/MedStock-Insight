@@ -33,6 +33,8 @@ export const InventoryPage: React.FC = () => {
   const [txDate, setTxDate] = useState(inputDate(new Date()));
   const [txRef, setTxRef] = useState('');
   const [txNotes, setTxNotes] = useState('');
+  const [txBatchNumber, setTxBatchNumber] = useState('');
+  const [txExpiryDate, setTxExpiryDate] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -72,10 +74,13 @@ export const InventoryPage: React.FC = () => {
   const getFacilityName = (id: string) => facilities.find((f) => f.id === id)?.name || id;
   const getMedicineName = (id: string) => (() => { const medicine = medicines.find((m) => m.id === id); return medicine ? medicineLabel(medicine) : id; })();
   const getMedicineUnit = (id: string) => medicines.find((m) => m.id === id)?.unit_of_measure || 'units';
+  const hasExpiredStock = balances.some((b) => Number(b.expired_quantity || 0) > 0);
 
   const openTxModal = () => {
     if (officer && user?.facility_id) setTxFacilityId(user.facility_id);
     setTxDate(inputDate(new Date()));
+    setTxBatchNumber('');
+    setTxExpiryDate('');
     setErrorMsg(null);
     setShowTxModal(true);
   };
@@ -91,6 +96,16 @@ export const InventoryPage: React.FC = () => {
       setErrorMsg('Please select facility, medicine, date, and enter valid quantity.');
       return;
     }
+    if (txType === 'RECEIPT') {
+      if (!txBatchNumber.trim() || !txExpiryDate) {
+        setErrorMsg('Batch number and expiry date are required for receipts.');
+        return;
+      }
+      if (txExpiryDate < inputDate(new Date())) {
+        setErrorMsg('Expiry date cannot be in the past.');
+        return;
+      }
+    }
     setActionLoading(true);
     setErrorMsg(null);
     try {
@@ -102,11 +117,16 @@ export const InventoryPage: React.FC = () => {
         transaction_date: txDate,
         reference_number: txRef || undefined,
         notes: txNotes || undefined,
+        ...(txType === 'RECEIPT'
+          ? { batch_number: txBatchNumber.trim(), expiry_date: txExpiryDate }
+          : {}),
       });
       setShowTxModal(false);
       setTxQty(0);
       setTxRef('');
       setTxNotes('');
+      setTxBatchNumber('');
+      setTxExpiryDate('');
       await loadData();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to record transaction.');
@@ -220,6 +240,8 @@ export const InventoryPage: React.FC = () => {
                   <th className="py-3 px-4">Facility</th>
                   <th className="py-3 px-4">Medicine</th>
                   <th className="py-3 px-4">Quantity on Hand</th>
+                  {hasExpiredStock && <th className="py-3 px-4">Expired</th>}
+                  {hasExpiredStock && <th className="py-3 px-4">Usable</th>}
                   <th className="py-3 px-4">Unit of Measure</th>
                   <th className="py-3 px-4">Last Updated</th>
                   <th className="py-3 px-4">Classification</th>
@@ -241,6 +263,14 @@ export const InventoryPage: React.FC = () => {
                       </div>
                     </td>
                     <td className="py-3 px-4 font-extrabold text-emerald-700">{b.quantity_on_hand}</td>
+                    {hasExpiredStock && (
+                      <td className="py-3 px-4 font-bold text-red-700">{b.expired_quantity ?? 0}</td>
+                    )}
+                    {hasExpiredStock && (
+                      <td className="py-3 px-4 font-bold text-indigo-700">
+                        {b.usable_quantity ?? b.quantity_on_hand}
+                      </td>
+                    )}
                     <td className="py-3 px-4 text-slate-500">{getMedicineUnit(b.medicine_id)}</td>
                     <td className="py-3 px-4 text-slate-500">{b.updated_at ? new Date(b.updated_at).toLocaleString() : '—'}</td>
                     <td className="py-3 px-4">
@@ -299,6 +329,7 @@ export const InventoryPage: React.FC = () => {
             <form
               aria-label="Record inventory transaction form"
               onSubmit={handleRecordTransaction}
+              noValidate
               className="space-y-4"
             >
               {errorMsg && (
@@ -369,6 +400,34 @@ export const InventoryPage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {txType === 'RECEIPT' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="tx-batch-number" className="block text-xs font-medium text-slate-700 mb-1">Batch Number</label>
+                    <input
+                      id="tx-batch-number"
+                      type="text"
+                      required
+                      value={txBatchNumber}
+                      onChange={(e) => setTxBatchNumber(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tx-expiry-date" className="block text-xs font-medium text-slate-700 mb-1">Expiry Date</label>
+                    <input
+                      id="tx-expiry-date"
+                      type="date"
+                      required
+                      min={inputDate(new Date())}
+                      value={txExpiryDate}
+                      onChange={(e) => setTxExpiryDate(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label htmlFor="tx-date" className="block text-xs font-medium text-slate-700 mb-1">Transaction Date</label>

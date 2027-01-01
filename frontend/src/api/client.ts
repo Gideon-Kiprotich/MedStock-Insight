@@ -1,6 +1,7 @@
 import type { ScenarioParameters, ScenarioResult, AggregateEvaluation, DecisionAnalytics } from '../types/analytics';
 import type {
   AuditLog,
+  Batch,
   CollectionResponse,
   ConsumptionResponse,
   DashboardResponse,
@@ -207,11 +208,34 @@ export const api = {
     transaction_date?: string;
     reference_number?: string;
     notes?: string;
+    batch_id?: string;
+    batch_number?: string;
+    expiry_date?: string;
   }) =>
     request<InventoryTransaction>('/inventory/transactions', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  getBatches: (params?: {
+    facility_id?: string;
+    medicine_id?: string;
+    expired?: boolean;
+    expiring_within_days?: number;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.facility_id) query.append('facility_id', params.facility_id);
+    if (params?.medicine_id) query.append('medicine_id', params.medicine_id);
+    if (params?.expired !== undefined) query.append('expired', String(params.expired));
+    if (params?.expiring_within_days !== undefined) {
+      query.append('expiring_within_days', params.expiring_within_days.toString());
+    }
+    if (params?.page) query.append('page', params.page.toString());
+    if (params?.page_size) query.append('page_size', params.page_size.toString());
+    return request<CollectionResponse<Batch>>(`/batches?${query.toString()}`);
+  },
 
   getConsumptionLog: (params?: {
     facility_id?: string;
@@ -456,6 +480,8 @@ export const api = {
       received_date?: string;
       item_id?: string;
       client_request_key: string;
+      batch_number?: string;
+      expiry_date?: string;
     },
   ) =>
     request<PurchaseOrder>(`/purchase-orders/${id}/receive`, {

@@ -5,6 +5,7 @@ import { OrdersPage } from '../pages/OrdersPage';
 import { StockoutRiskPage } from '../pages/StockoutRiskPage';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { inputDate } from '../utils/date';
 import type { PurchaseOrder, User } from '../types/api';
 
 vi.mock('../api/client', () => ({
@@ -513,6 +514,14 @@ describe('Receive order idempotency and sending state', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Receive stock' }));
     const form = await screen.findByRole('form', { name: 'Receive stock form' });
+    const expiry = new Date();
+    expiry.setDate(expiry.getDate() + 30);
+    fireEvent.change(within(form).getByLabelText('Batch number'), {
+      target: { value: 'PO-LOT-TEST' },
+    });
+    fireEvent.change(within(form).getByLabelText('Expiry date'), {
+      target: { value: inputDate(expiry) },
+    });
     const submit = within(form).getByRole('button', { name: 'Record receipt' });
     fireEvent.click(submit);
 

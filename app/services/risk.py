@@ -25,8 +25,9 @@ from app.models.core import (
     RiskAssessment,
     RiskLevel,
 )
+from app.services.batches import expired_batch_quantity
 
-CALCULATION_VERSION = "1.2"
+CALCULATION_VERSION = "1.3"
 TRANSFER_TRANSIT_DAYS = 2
 CRITICAL_BREACH_DAYS = 5
 HIGH_BREACH_DAYS = 10
@@ -274,8 +275,9 @@ def generate_risk_assessment(
         )
     )
     inventory_on_hand = Decimal(balance.quantity_on_hand) if balance else Decimal("0")
-
     today = assessment_date or date.today()
+    expired_quantity = expired_batch_quantity(db, facility_id, medicine_id, today)
+    usable_inventory = max(inventory_on_hand - expired_quantity, Decimal("0"))
     run = _get_forecast_run(db, facility_id, medicine_id, forecast_run_id)
     points = usable_forecast_points(db, run, today)
 
@@ -308,7 +310,7 @@ def generate_risk_assessment(
 
     calculation = calculate_risk(
         assessment_date=today,
-        inventory_on_hand=inventory_on_hand,
+        inventory_on_hand=usable_inventory,
         safety_stock=Decimal(policy.safety_stock),
         forecast_points=[(point.target_date, Decimal(point.predicted_demand)) for point in points],
         incoming_schedule=incoming_schedule,
@@ -327,6 +329,7 @@ def generate_risk_assessment(
         projected_stockout_date=calculation.projected_stockout_date,
         projected_shortage_units=calculation.projected_shortage_units,
         inventory_on_hand=inventory_on_hand,
+        expired_quantity=expired_quantity,
         safety_stock=Decimal(policy.safety_stock),
         reorder_point=Decimal(policy.reorder_point),
         incoming_stock_quantity=calculation.incoming_stock_quantity,

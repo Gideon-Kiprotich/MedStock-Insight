@@ -15,7 +15,6 @@ from app.models.core import (
     FacilityMedicinePolicy,
     ForecastRun,
     ForecastRunStatus,
-    InventoryBalance,
     InventoryTransactionType,
     Medicine,
     PurchaseOrder,
@@ -35,6 +34,7 @@ from app.schemas.ordering import (
     PurchaseOrderReceive,
 )
 from app.services.audit import log_audit_event
+from app.services.batches import usable_stock
 from app.services.inventory import record_inventory_transaction
 from app.services.risk import usable_forecast_points
 
@@ -218,13 +218,7 @@ def suggest_order_quantity(
     forecast_demand = forecast_demand.quantize(FOUR_PLACES)
     average_daily_demand = average_daily_demand.quantize(FOUR_PLACES)
 
-    balance = db.scalar(
-        select(InventoryBalance).where(
-            InventoryBalance.facility_id == facility_id,
-            InventoryBalance.medicine_id == medicine_id,
-        )
-    )
-    on_hand = _decimal(balance.quantity_on_hand) if balance else Decimal("0")
+    on_hand = usable_stock(db, facility_id, medicine_id, today)
 
     open_order_remaining = _decimal(
         db.scalar(
@@ -512,6 +506,8 @@ def receive_purchase_order(
                 transaction_date=received_date,
                 reference_number=order.reference_number,
                 notes=f"Purchase order receipt {order.reference_number}",
+                batch_number=payload.batch_number,
+                expiry_date=payload.expiry_date,
             ),
             current_user,
             commit=False,

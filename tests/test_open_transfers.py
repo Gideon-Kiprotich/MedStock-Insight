@@ -324,8 +324,8 @@ def test_no_transfers_gives_unchanged_results_and_version_1_2(db):
     assessment = generate_risk_assessment(
         db, env.facility.id, env.medicine.id, env.run.id, assessment_date=env.today
     )
-    assert CALCULATION_VERSION == "1.2"
-    assert assessment.calculation_version == "1.2"
+    assert CALCULATION_VERSION == "1.3"
+    assert assessment.calculation_version == "1.3"
     assert assessment.inventory_on_hand == Decimal("200")
     assert assessment.currently_out_of_stock is False
     assert assessment.days_to_breach == 10

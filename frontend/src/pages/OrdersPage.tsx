@@ -115,6 +115,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({ initialPrefill, onPrefil
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [receiveQty, setReceiveQty] = useState('');
   const [receiveDate, setReceiveDate] = useState(inputDate(new Date()));
+  const [receiveBatchNumber, setReceiveBatchNumber] = useState('');
+  const [receiveExpiryDate, setReceiveExpiryDate] = useState('');
   const [receiveItemId, setReceiveItemId] = useState('');
   const [receiveKey, setReceiveKey] = useState('');
   const [receiveError, setReceiveError] = useState('');
@@ -308,6 +310,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({ initialPrefill, onPrefil
     setReceiveError('');
     setReceiveSending(false);
     setReceiveQty('');
+    setReceiveExpiryDate('');
+    setReceiveBatchNumber('');
     setReceiveItemId('');
   };
 
@@ -414,6 +418,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({ initialPrefill, onPrefil
     setReceiveItemId(firstItem?.id || '');
     setReceiveQty(firstItem ? String(Number(firstItem.remaining_quantity)) : '');
     setReceiveDate(inputDate(new Date()));
+    setReceiveBatchNumber('');
+    setReceiveExpiryDate('');
     setReceiveKey(generateClientRequestKey());
     setReceiveError('');
     setReceiveSending(false);
@@ -425,6 +431,8 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({ initialPrefill, onPrefil
     setReceiveKey('');
     setReceiveError('');
     setReceiveQty('');
+    setReceiveBatchNumber('');
+    setReceiveExpiryDate('');
     setReceiveItemId('');
   };
 
@@ -436,12 +444,22 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({ initialPrefill, onPrefil
       setReceiveError('Receipt quantity must be greater than zero.');
       return;
     }
+    if (!receiveBatchNumber.trim() || !receiveExpiryDate) {
+      setReceiveError('Batch number and expiry date are required for receipts.');
+      return;
+    }
+    if (receiveExpiryDate < inputDate(new Date())) {
+      setReceiveError('Expiry date cannot be in the past.');
+      return;
+    }
     setReceiveSending(true);
     setReceiveError('');
     try {
       const updated = await api.receivePurchaseOrder(selectedOrder.id, {
         quantity,
         received_date: receiveDate || undefined,
+        batch_number: receiveBatchNumber.trim(),
+        expiry_date: receiveExpiryDate,
         ...(selectedOrder.items.length > 1 ? { item_id: receiveItemId || undefined } : {}),
         client_request_key: receiveKey,
       });
@@ -645,6 +663,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({ initialPrefill, onPrefil
           <form
             aria-label="Receive stock form"
             onSubmit={handleReceive}
+            noValidate
             className="p-4 rounded-xl bg-white border border-slate-200 space-y-4"
           >
             <div>
@@ -707,6 +726,35 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({ initialPrefill, onPrefil
                   type="date"
                   value={receiveDate}
                   onChange={(event) => setReceiveDate(event.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label htmlFor="receive-batch-number" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Batch number
+                </label>
+                <input
+                  id="receive-batch-number"
+                  aria-label="Batch number"
+                  type="text"
+                  required
+                  value={receiveBatchNumber}
+                  onChange={(event) => setReceiveBatchNumber(event.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
+                />
+              </div>
+              <div>
+                <label htmlFor="receive-expiry-date" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Expiry date
+                </label>
+                <input
+                  id="receive-expiry-date"
+                  aria-label="Expiry date"
+                  type="date"
+                  required
+                  min={inputDate(new Date())}
+                  value={receiveExpiryDate}
+                  onChange={(event) => setReceiveExpiryDate(event.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900"
                 />
               </div>

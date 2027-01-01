@@ -15,7 +15,6 @@ from app.models.core import (
     ForecastPoint,
     ForecastRun,
     ForecastRunStatus,
-    InventoryBalance,
     Medicine,
     PurchaseOrder,
     PurchaseOrderItem,
@@ -27,6 +26,7 @@ from app.models.core import (
     RiskAssessment,
 )
 from app.services.audit import log_audit_event
+from app.services.batches import usable_stock
 from app.services.risk import calculate_risk, usable_forecast_points
 
 CALCULATION_VERSION = "redistribution-1.2"
@@ -88,13 +88,7 @@ def _forecast_points(
 
 
 def _current_inventory(db: Session, facility_id: UUID, medicine_id: UUID) -> Decimal:
-    balance = db.scalar(
-        select(InventoryBalance).where(
-            InventoryBalance.facility_id == facility_id,
-            InventoryBalance.medicine_id == medicine_id,
-        )
-    )
-    return Decimal(balance.quantity_on_hand) if balance else Decimal("0")
+    return usable_stock(db, facility_id, medicine_id, date.today())
 
 
 def calculate_stock_position(

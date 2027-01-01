@@ -219,6 +219,42 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         </div>
       </div>
 
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigate('batches')}
+          className="p-5 rounded-xl bg-white border border-red-200/40 hover:border-red-600/50 cursor-pointer transition-all shadow-lg text-left"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Expired batches</span>
+            <AlertTriangle className="w-5 h-5 text-red-700" />
+          </div>
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="text-3xl font-extrabold text-red-700">
+              {summary.expired_batches_count ?? 0}
+            </span>
+            <span className="text-xs text-slate-500">Batches with stock past expiry</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('batches')}
+          className="p-5 rounded-xl bg-white border border-amber-200/40 hover:border-amber-600/50 cursor-pointer transition-all shadow-lg text-left"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Expiring soon batches</span>
+            <Package className="w-5 h-5 text-amber-700" />
+          </div>
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="text-3xl font-extrabold text-amber-700">
+              {summary.expiring_soon_batches_count ?? 0}
+            </span>
+            <span className="text-xs text-slate-500">Expiring within 90 days</span>
+          </div>
+        </button>
+      </div>
+
       {!officer && (
         <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">

@@ -18,18 +18,25 @@ from app.models.core import (
     Facility,
     FacilityMedicinePolicy,
     ForecastRun,
-    InventoryBalance,
     Medicine,
     MLModelVersion,
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseOrderStatus,
 )
+from app.services.batches import usable_stock
 from app.services.redistribution import _forecast_points, calculate_stock_position
 from app.services.risk import calculate_risk, get_transfer_schedules
 
-VERSION = "scenario-1.2"
-SUPPORTED_VERSIONS = {"scenario-1.1", "scenario-1.2"}
+VERSION = "scenario-1.3"
+SUPPORTED_VERSIONS = {"scenario-1.1", "scenario-1.2", "scenario-1.3"}
+
+
+def _stock_text(value: Decimal) -> str:
+    amount = Decimal(value)
+    if amount == amount.to_integral_value():
+        return str(amount.quantize(Decimal("1")))
+    return format(amount.normalize(), "f")
 
 
 class ScenarioParameters(BaseModel):
@@ -57,11 +64,7 @@ def capture_position(
         raise HTTPException(
             422, "Forecast is stale or incomplete. Generate a current forecast first."
         )
-    balance = db.scalar(
-        select(InventoryBalance).where(
-            InventoryBalance.facility_id == facility.id, InventoryBalance.medicine_id == medicine_id
-        )
-    )
+    current_stock = usable_stock(db, facility.id, medicine_id, today)
     incoming = db.execute(
         select(
             PurchaseOrder.expected_delivery_date,
@@ -94,7 +97,7 @@ def capture_position(
         "facility_code": facility.code,
         "facility_name": facility.name,
         "transfer_eligible": facility.transfer_eligible,
-        "stock": str(balance.quantity_on_hand if balance else 0),
+        "stock": _stock_text(current_stock),
         "safety": str(policy.safety_stock),
         "forecast_run_id": str(run.id),
         "model_version_id": str(run.model_version_id),
@@ -223,7 +226,7 @@ def simulate(context: dict, params: dict) -> dict:
             "incoming_quantity",
         ]
     }
-    if version == "scenario-1.2":
+    if version in {"scenario-1.2", "scenario-1.3"}:
         differences["transfer_in_quantity"] = (
             scenario["transfer_in_quantity"] - baseline["transfer_in_quantity"]
         )
@@ -243,7 +246,7 @@ def simulate(context: dict, params: dict) -> dict:
         f"Daily projected consumption changes from {baseline['daily_demand']:.2f} to {scenario['daily_demand']:.2f}; opening stock from {baseline['current_stock']:.2f} to {scenario['current_stock']:.2f}.",
         f"Confirmed incoming stock within the horizon changes from {baseline['incoming_quantity']:.2f} to {scenario['incoming_quantity']:.2f} after a {params['lead_time_adjustment_days']}-day delivery delay.",
     ]
-    if version == "scenario-1.2":
+    if version in {"scenario-1.2", "scenario-1.3"}:
         reasons.append(
             f"Open transfers within the horizon: incoming {baseline['transfer_in_quantity']:.2f} to {scenario['transfer_in_quantity']:.2f}; reserved outgoing {baseline['transfer_out_quantity']:.2f} to {scenario['transfer_out_quantity']:.2f}."
         )

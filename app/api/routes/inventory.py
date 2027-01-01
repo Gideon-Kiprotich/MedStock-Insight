@@ -1,3 +1,5 @@
+from datetime import date
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
@@ -15,6 +17,7 @@ from app.schemas.inventory import (
     InventoryTransactionResponse,
 )
 from app.services.access import scoped_facility_id
+from app.services.batches import expired_batch_quantity
 from app.services.inventory import record_inventory_transaction
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
@@ -44,8 +47,24 @@ def list_inventory(
         select(InventoryBalance).where(*filters).order_by(InventoryBalance.updated_at.desc(), InventoryBalance.id)
         .offset((page - 1) * page_size).limit(page_size)
     ).all()
+    today = date.today()
+    data = []
+    for item in items:
+        on_hand = Decimal(str(item.quantity_on_hand))
+        expired = expired_batch_quantity(db, item.facility_id, item.medicine_id, today)
+        data.append(
+            InventoryBalanceResponse(
+                id=item.id,
+                facility_id=item.facility_id,
+                medicine_id=item.medicine_id,
+                quantity_on_hand=on_hand,
+                expired_quantity=expired,
+                usable_quantity=max(on_hand - expired, Decimal("0")),
+                updated_at=item.updated_at,
+            )
+        )
     return CollectionResponse(
-        data=[InventoryBalanceResponse.model_validate(item) for item in items],
+        data=data,
         pagination=Pagination(page=page, page_size=page_size, total=total, total_pages=(total + page_size - 1) // page_size),
     )
 

@@ -147,6 +147,8 @@ export interface InventoryBalance {
   facility_id: string;
   medicine_id: string;
   quantity_on_hand: number;
+  expired_quantity?: number;
+  usable_quantity?: number;
   updated_at?: string;
 }
 
@@ -170,6 +172,9 @@ export interface Batch {
   batch_number: string;
   expiry_date: string;
   quantity: number;
+  expired?: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface ForecastPoint {
@@ -239,6 +244,7 @@ export interface RiskExplanation {
   assessment_id: string;
   current_stock: number;
   safety_stock: number;
+  expired_quantity?: number;
   forecasted_demand: number;
   forecast_days: number;
   projected_inventory: number;
@@ -330,6 +336,7 @@ export interface RiskAssessment {
   order_too_late?: boolean | null;
   projected_shortage_units: number;
   inventory_on_hand: number;
+  expired_quantity?: number;
   safety_stock: number;
   reorder_point: number;
   transfer_in_quantity?: number | null;
@@ -477,6 +484,8 @@ export interface DashboardSummary {
   order_too_late_count?: number;
   pending_redistribution_count: number;
   in_transit_transfer_count: number;
+  expired_batches_count?: number;
+  expiring_soon_batches_count?: number;
   inventory_health: {
     healthy_count: number;
     at_risk_count: number;

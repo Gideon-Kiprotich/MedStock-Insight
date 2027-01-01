@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -25,6 +25,7 @@ from app.schemas.dashboard import (
     DashboardSummary,
     DashboardTransferItem,
 )
+from app.services.batches import count_batches_by_expiry
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -334,6 +335,13 @@ def get_dashboard_read_model(
     stockout_health = health_totals["stockout"]
     at_risk_health = health_totals["at_risk"]
     healthy_health = health_totals["healthy"]
+    expired_batches_count, expiring_soon_batches_count = count_batches_by_expiry(
+        db,
+        facility_id=facility_id,
+        medicine_id=medicine_id,
+        expiring_within_days=90,
+        today=date.today(),
+    )
 
     summary = DashboardSummary(
         facilities_count=facilities_count,
@@ -346,6 +354,8 @@ def get_dashboard_read_model(
         order_too_late_count=order_too_late_count,
         pending_redistribution_count=pending_count,
         in_transit_transfer_count=in_transit_count,
+        expired_batches_count=expired_batches_count,
+        expiring_soon_batches_count=expiring_soon_batches_count,
         inventory_health=DashboardInventoryHealth(
             healthy_count=healthy_health,
             at_risk_count=at_risk_health,
