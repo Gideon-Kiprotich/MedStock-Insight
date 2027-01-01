@@ -326,10 +326,28 @@ class PurchaseOrder(Base):
         SAEnum(PurchaseOrderStatus, name="purchase_order_status"), nullable=False
     )
     reference_number: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    order_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    items: Mapped[list[PurchaseOrderItem]] = relationship(
+        back_populates="purchase_order", cascade="all, delete-orphan"
+    )
+    receipts: Mapped[list[PurchaseOrderReceipt]] = relationship(
+        back_populates="purchase_order",
+        order_by="PurchaseOrderReceipt.received_date, PurchaseOrderReceipt.created_at",
+    )
+
+    @property
+    def overdue(self) -> bool:
+        return (
+            self.status
+            in (PurchaseOrderStatus.CONFIRMED, PurchaseOrderStatus.PARTIALLY_RECEIVED)
+            and self.expected_delivery_date < date.today()
+        )
 
 
 class PurchaseOrderItem(Base):
@@ -345,7 +363,43 @@ class PurchaseOrderItem(Base):
     quantity_ordered: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     quantity_received: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
 
+    purchase_order: Mapped[PurchaseOrder] = relationship(back_populates="items")
+
     __table_args__ = (UniqueConstraint("purchase_order_id", "medicine_id", name="uq_po_item_medicine"),)
+
+    @property
+    def remaining_quantity(self) -> Decimal:
+        return Decimal(self.quantity_ordered) - Decimal(self.quantity_received)
+
+
+class PurchaseOrderReceipt(Base):
+    __tablename__ = "purchase_order_receipts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    purchase_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("purchase_orders.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    purchase_order_item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("purchase_order_items.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    quantity: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    received_date: Mapped[date] = mapped_column(Date, nullable=False)
+    received_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    inventory_transaction_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("inventory_transactions.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    client_request_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    purchase_order: Mapped[PurchaseOrder] = relationship(back_populates="receipts")
+    item: Mapped[PurchaseOrderItem] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("client_request_key", name="uq_purchase_order_receipts_client_request_key"),
+        CheckConstraint("quantity > 0", name="ck_purchase_order_receipts_quantity_positive"),
+    )
 
 
 class RiskAssessment(Base):

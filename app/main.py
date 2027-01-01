@@ -13,6 +13,7 @@ from app.api.routes import (
     inventory,
     medicines,
     models,
+    purchase_orders,
     redistributions,
     refresh_jobs,
     risk,
@@ -44,6 +45,7 @@ app.include_router(forecasts.router, prefix="/api/v1")
 app.include_router(risk.router, prefix="/api/v1")
 app.include_router(redistributions.router, prefix="/api/v1")
 app.include_router(transfers.router, prefix="/api/v1")
+app.include_router(purchase_orders.router, prefix="/api/v1")
 app.include_router(audit.router, prefix="/api/v1")
 app.include_router(consumption.router, prefix="/api/v1")
 app.include_router(system_settings.router, prefix="/api/v1")
