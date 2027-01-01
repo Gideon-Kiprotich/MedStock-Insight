@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   Truck,
+  ClipboardList,
   History,
   Building2,
   Activity,
@@ -34,6 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
     { id: 'risk', label: 'Stockout Risk', icon: AlertTriangle },
     { id: 'redistribution', label: 'Redistribution Queue', icon: ArrowRightLeft },
     { id: 'transfers', label: 'Transfer Tracking', icon: Truck },
+    { id: 'orders', label: 'Orders', icon: ClipboardList },
     { id: 'facilities', label: 'Facilities Directory', icon: Building2 },
     { id: 'audit', label: 'Audit Trail', icon: History },
   ];

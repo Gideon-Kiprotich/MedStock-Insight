@@ -34,6 +34,8 @@ def record_inventory_transaction(
     db: Session,
     payload: InventoryTransactionCreate,
     current_user: User,
+    *,
+    commit: bool = True,
 ) -> InventoryTransaction:
     if payload.transaction_date > date.today():
         raise HTTPException(status_code=422, detail="Transaction date cannot be in the future")
@@ -95,6 +97,7 @@ def record_inventory_transaction(
     log_audit_event(db=db, user_id=current_user.id, action="INVENTORY_TRANSACTION_CREATED",
                     entity_type="inventory_transaction", entity_id=transaction.id, new_state={"transaction_type": transaction.transaction_type.value,
                     "quantity": str(transaction.quantity), "facility_id": str(transaction.facility_id)})
-    db.commit()
-    db.refresh(transaction)
+    if commit:
+        db.commit()
+        db.refresh(transaction)
     return transaction
