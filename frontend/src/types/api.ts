@@ -25,6 +25,15 @@ export type InventoryTransactionType =
 
 export type DataClassification = 'CONFIRMED' | 'DERIVED' | 'PREDICTED' | 'RECOMMENDED';
 
+export type PurchaseOrderStatus =
+  | 'DRAFT'
+  | 'CONFIRMED'
+  | 'PARTIALLY_RECEIVED'
+  | 'RECEIVED'
+  | 'CANCELLED';
+
+export type NumericValue = number | string;
+
 export interface User {
   id: string;
   email: string;
@@ -371,6 +380,78 @@ export interface RedistributionTransfer {
   cancelled_at?: string;
   cancellation_reason?: string;
   created_at: string;
+}
+
+export interface PurchaseOrderItem {
+  id: string;
+  purchase_order_id: string;
+  medicine_id: string;
+  quantity_ordered: NumericValue;
+  quantity_received: NumericValue;
+  remaining_quantity: NumericValue;
+}
+
+export interface PurchaseOrderReceipt {
+  id: string;
+  purchase_order_id: string;
+  purchase_order_item_id: string;
+  quantity: NumericValue;
+  received_date: string;
+  received_by: string;
+  inventory_transaction_id: string;
+  client_request_key: string;
+  created_at: string;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  facility_id: string;
+  supplier_name: string | null;
+  supplier_source_name?: string | null;
+  supplier_source_url?: string | null;
+  supplier_source_type?: string | null;
+  expected_delivery_date: string;
+  status: PurchaseOrderStatus;
+  reference_number: string;
+  order_date?: string | null;
+  closed_at?: string | null;
+  created_by: string;
+  created_at: string;
+  overdue: boolean;
+  items: PurchaseOrderItem[];
+  receipts: PurchaseOrderReceipt[];
+}
+
+export interface OrderSuggestion {
+  facility_id: string;
+  medicine_id: string;
+  review_period_days: number;
+  lead_time_days: number;
+  planning_horizon_days: number;
+  forecast_run_id: string;
+  forecast_days_available: number;
+  forecast_days_used: number;
+  used_average_daily_demand: boolean;
+  average_daily_demand: NumericValue;
+  forecast_demand: NumericValue;
+  demand_over_planning_period: NumericValue;
+  safety_stock: NumericValue;
+  inventory_on_hand: NumericValue;
+  on_hand: NumericValue;
+  open_order_remaining: NumericValue;
+  incoming_transfers: NumericValue;
+  reserved_transfers: NumericValue;
+  suggested_quantity: NumericValue;
+}
+
+export interface SupplierPerformanceRow {
+  supplier_name: string;
+  closed_order_count: number;
+  ordered_quantity: NumericValue;
+  received_quantity: NumericValue;
+  fill_rate: NumericValue;
+  mean_days_to_final_receipt: NumericValue;
+  completed_by_expected_date_share: NumericValue;
 }
 
 export interface AuditLog {

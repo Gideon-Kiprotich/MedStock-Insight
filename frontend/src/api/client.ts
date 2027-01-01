@@ -16,10 +16,13 @@ import type {
   InventoryTransaction,
   MLModelVersion,
   Medicine,
+  OrderSuggestion,
+  PurchaseOrder,
   RedistributionRecommendation,
   RedistributionTransfer,
   RefreshJob,
   RiskAssessment,
+  SupplierPerformanceRow,
   SystemSettings,
   TokenResponse,
   User,
@@ -400,6 +403,103 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
+
+  // Purchase orders and receiving
+  getOrderSuggestion: (facilityId: string, medicineId: string) => {
+    const query = new URLSearchParams();
+    query.append('facility_id', facilityId);
+    query.append('medicine_id', medicineId);
+    return request<OrderSuggestion>(`/purchase-orders/suggestion?${query.toString()}`);
+  },
+
+  getPurchaseOrders: (params?: {
+    facility_id?: string;
+    medicine_id?: string;
+    status?: string;
+    supplier_name?: string;
+    overdue?: boolean;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    });
+    return request<CollectionResponse<PurchaseOrder>>(`/purchase-orders?${query.toString()}`);
+  },
+
+  getPurchaseOrder: (id: string) => request<PurchaseOrder>(`/purchase-orders/${id}`),
+
+  createPurchaseOrder: (data: {
+    facility_id: string;
+    medicine_id: string;
+    supplier_name: string;
+    quantity: number;
+    reference_number?: string;
+    expected_delivery_date?: string;
+  }) =>
+    request<PurchaseOrder>('/purchase-orders', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  changePurchaseOrderExpectedDate: (id: string, expectedDeliveryDate: string) =>
+    request<PurchaseOrder>(`/purchase-orders/${id}/expected-date`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_delivery_date: expectedDeliveryDate }),
+    }),
+
+  receivePurchaseOrder: (
+    id: string,
+    data: {
+      quantity: number;
+      received_date?: string;
+      item_id?: string;
+      client_request_key: string;
+    },
+  ) =>
+    request<PurchaseOrder>(`/purchase-orders/${id}/receive`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  cancelPurchaseOrder: (id: string, reason?: string) =>
+    request<PurchaseOrder>(`/purchase-orders/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  closeShortPurchaseOrder: (id: string) =>
+    request<PurchaseOrder>(`/purchase-orders/${id}/close-short`, {
+      method: 'POST',
+    }),
+
+  getSupplierPerformance: (params?: { facility_id?: string; page?: number; page_size?: number }) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    });
+    return request<CollectionResponse<SupplierPerformanceRow>>(
+      `/purchase-orders/supplier-performance?${query.toString()}`,
+    );
+  },
+
+  getSupplierNames: async () => {
+    const names = new Set<string>();
+    let page = 1;
+    let totalPages = 1;
+    do {
+      const result = await request<CollectionResponse<PurchaseOrder>>(
+        `/purchase-orders?page=${page}&page_size=200`,
+      );
+      for (const order of result.data) {
+        if (order.supplier_name) names.add(order.supplier_name);
+      }
+      totalPages = result.pagination?.total_pages || 1;
+      page += 1;
+    } while (page <= totalPages);
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  },
 
   // Audit Logs
   getAuditLogs: (params?: { action?: string; entity_type?: string; entity_id?: string; user_id?: string; page?: number; page_size?: number }) => {

@@ -1,4 +1,6 @@
-# Phase 16a: Ordering and Receiving (Backend Only)
+# Phase 16: Ordering and Receiving
+
+## Phase 16a: Backend
 
 ## Problem
 The prototype stored `purchase_orders` and `purchase_order_items` rows (for
@@ -171,3 +173,147 @@ Test counts after implementation:
   orders without receipt rows or without closed orders report `"n/a"` where
   data is unavailable.
 - No frontend ordering/receiving screens were added in this backend-only phase.
+
+---
+
+## Phase 16b: Ordering Screens (Frontend)
+
+### Problem
+The Phase 16a purchase-order API had no interface. Users needed an "Orders"
+screen in the sidebar to list and filter orders, create a new order from the
+suggested quantity (or manually when no usable forecast exists), view receipts
+and perform only the status/role-allowed actions, receive stock idempotently,
+open a pre-filled order from Stockout Risk timing rows, and review supplier
+performance without officers seeing other facilities' orders or management
+actions.
+
+### Change
+- Added `frontend/src/pages/OrdersPage.tsx`:
+  - **Orders list** with status, supplier, facility and overdue filters,
+    pagination, status badges, and an "Overdue" badge. Officers are locked to
+    their own facility in both the filter and the list request, and only see
+    orders returned for that facility.
+  - **New order** modal (Admin/Manager only) selecting facility and medicine,
+    loading `GET /purchase-orders/suggestion`, displaying the suggested quantity
+    and full breakdown (lead time, review period, planning horizon, forecast
+    days, average daily demand, forecast demand, demand over planning period,
+    safety stock, inventory on hand, open order remaining, incoming transfers,
+    reserved transfers), allowing the quantity to be edited, suggesting existing
+    supplier names through a datalist, and setting the expected delivery date.
+    When the suggestion API returns an error (for example no usable/stale
+    forecast), the API message is shown and a manual quantity is still accepted.
+  - **Order detail** showing order summary, items, receipts, and actions
+    permitted by status and role: receive stock on open statuses for
+    Admin/Manager or an officer assigned to the order's facility; change expected
+    date on open statuses for Admin/Manager; cancel a `CONFIRMED` order for
+    Admin/Manager; and close short a `PARTIALLY_RECEIVED` order for
+    Admin/Manager. Cancel and close-short require a confirmation step before
+    calling the API.
+  - **Receive form** generates a `client_request_key` once when the form opens,
+    keeps that same key across failed submit/retry attempts, disables the submit
+    button while sending, and shows API errors without recreating the key or
+    duplicating the receipt.
+  - **Supplier performance** tab showing supplier, orders, fill rate, mean days
+    and "Final delivery on time", rendering `"n/a"` exactly as returned and
+    scoping the request to the officer's facility.
+- Updated `frontend/src/pages/StockoutRiskPage.tsx` with an optional
+  `onCreateOrder` callback and a "Create order" button on rows that have order
+  timing (`order_by_date` or `order_too_late`), visible only to Administrator
+  and Supply Chain Manager roles. It passes the row's facility and medicine to
+  the Orders page.
+- Updated `frontend/src/App.tsx` to mount OrdersPage for the new `orders` tab
+  and carry the risk-row pre-fill into the New order modal.
+- Updated `frontend/src/components/layout/Sidebar.tsx` with an "Orders" entry
+  for all authenticated roles.
+- Added purchase-order, suggestion, receipt and supplier-performance types in
+  `frontend/src/types/api.ts` and API client methods in
+  `frontend/src/api/client.ts`. Supplier-name suggestions reuse the existing
+  paginated `GET /purchase-orders` endpoint (pages of 200, unique supplier
+  names), so **no backend changes or new list endpoints were required**.
+- No existing tests were edited.
+
+### Files
+- `frontend/src/types/api.ts`
+- `frontend/src/api/client.ts`
+- `frontend/src/pages/OrdersPage.tsx` (new)
+- `frontend/src/pages/StockoutRiskPage.tsx`
+- `frontend/src/components/layout/Sidebar.tsx`
+- `frontend/src/App.tsx`
+- `frontend/src/test/ordering.test.tsx` (new)
+- `docs/phases/phase-16-ordering.md` (this file)
+
+### Tests
+New frontend tests in `frontend/src/test/ordering.test.tsx` cover:
+- listing orders with status/supplier/facility, status badges and the "Overdue"
+  badge
+- status, supplier, facility and overdue filters plus pagination
+- list API errors
+- new-order suggestion breakdown, editable quantity, supplier name
+  suggestions and expected date submission
+- no-forecast error message with manual quantity fallback
+- create-order API errors keeping the modal open
+- manager/admin confirmed-order actions (receive, change date, cancel with
+  confirmation) and partially received actions (change date, close short with
+  confirmation)
+- officer list facility scoping, no create/manage actions, and receive-only
+  detail actions
+- action API errors preserving the detail view
+- receive idempotency key created once when the form opens, submit disabled
+  while sending, and the same key reused on retry
+- supplier performance columns, values, `"n/a"` rendering and officer facility
+  scoping
+- Stockout Risk "Create order" visibility for Admin/Manager only, timing-row
+  filter, pre-fill callback and pre-filled New order modal
+
+Failing-first before implementation:
+```text
+FAIL  src/test/ordering.test.tsx [ src/test/ordering.test.tsx ]
+Error: Failed to resolve import "../pages/OrdersPage" from "src/test/ordering.test.tsx". Does the file exist?
+  Plugin: vite:import-analysis
+  File: /var/www/html/medstock-insight/frontend/src/test/ordering.test.tsx:4:0
+  20 |  const __vi_import_0__ = await import("@testing-library/react");
+  21 |  const __vi_import_1__ = await import("@testing-library/jest-dom/vitest");
+  22 |  const __vi_import_2__ = await import("../pages/OrdersPage");
+     |                                                              ^
+  23 |  const __vi_import_3__ = await import("../pages/StockoutRiskPage");
+  24 |  const __vi_import_4__ = await import("../api/client");
+  25 |  const __vi_import_5__ = await import("../context/AuthContext");
+  26 |  const __vi_import_6__ = await import("../types/api");
+
+ Test Files  1 failed (1)
+      Tests  no tests
+```
+
+Test counts after implementation:
+- New Phase 16b frontend tests: **17 passed** in
+  `frontend/src/test/ordering.test.tsx`.
+- Full frontend suite: **78 passed** across **13 files** (up from 61 passed
+  across 12 files before this phase).
+- Full backend suite with `MEDSTOCK_POSTGRES_TEST_URL`: **231 passed**
+  (unchanged; no backend code changes in 16b).
+
+### Verification Results
+- `uv run --env-file .env pytest -q`: **224 passed, 7 skipped** (PostgreSQL-only
+  tests skipped without the disposable test URL).
+- `MEDSTOCK_POSTGRES_TEST_URL` pointing at disposable
+  `phase11_ordering_test_20270101`: `uv run --env-file .env pytest -q`:
+  **231 passed**.
+- `uv run ruff check .`: **All checks passed!**
+- `npm --prefix frontend run lint`: passed (existing warnings plus standard
+  set-state-in-effect warnings in `OrdersPage.tsx`, no errors).
+- `npm --prefix frontend test`: **78 passed** across 13 files.
+- `npm --prefix frontend run build`: passed.
+
+### Known Limitations
+- Supplier name suggestions reuse the paginated existing purchase-order list
+  rather than a supplier master table (no supplier master exists in the
+  prototype); names come from existing orders and are sorted uniquely.
+- New orders create one medicine item per order (matching Phase 16a). Legacy
+  multi-item orders show an item selector in the receive form.
+- The risk-row pre-fill carries facility and medicine; the expected delivery
+  date remains user-entered because the risk row exposes an order-by date rather
+  than a supplier delivery date.
+- UI action visibility mirrors the backend rules, but the backend route-level
+  `require_roles`, facility checks and status validation remain authoritative.
+- The New order form relies on the server-generated reference number; the
+  optional `reference_number` API field is not exposed in the UI.

@@ -9,6 +9,7 @@ import { MedicineDetailPage } from './pages/MedicineDetailPage';
 import { StockoutRiskPage } from './pages/StockoutRiskPage';
 import { RedistributionPage } from './pages/RedistributionPage';
 import { TransferTrackingPage } from './pages/TransferTrackingPage';
+import { OrdersPage, type OrderPrefill } from './pages/OrdersPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { ForecastsPage } from './pages/ForecastsPage';
 import { FacilitiesPage } from './pages/FacilitiesPage';
@@ -26,6 +27,7 @@ const MainApp: React.FC = () => {
   const [currentTab, setCurrentTab] = useState('dashboard');
   const [selectedMedicineId, setSelectedMedicineId] = useState<string | null>(null);
   const [transferTargetRecId, setTransferTargetRecId] = useState<string | undefined>(undefined);
+  const [orderPrefill, setOrderPrefill] = useState<OrderPrefill | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
   if (isLoading && token) {
@@ -57,9 +59,17 @@ const MainApp: React.FC = () => {
     } else if (tab === 'transfers' && param) {
       setTransferTargetRecId(param);
       setCurrentTab('transfers');
+    } else if (tab === 'orders') {
+      setOrderPrefill(null);
+      setCurrentTab('orders');
     } else {
       setCurrentTab(tab);
     }
+  };
+
+  const handleCreateOrderFromRisk = (prefill: OrderPrefill) => {
+    setOrderPrefill(prefill);
+    setCurrentTab('orders');
   };
 
   return (
@@ -98,7 +108,14 @@ const MainApp: React.FC = () => {
 
           {effectiveTab === 'scenario' && <ScenarioAnalysisPage />}
 
-          {effectiveTab === 'risk' && <StockoutRiskPage />}
+          {effectiveTab === 'risk' && <StockoutRiskPage onCreateOrder={handleCreateOrderFromRisk} />}
+
+          {effectiveTab === 'orders' && (
+            <OrdersPage
+              initialPrefill={orderPrefill}
+              onPrefillConsumed={() => setOrderPrefill(null)}
+            />
+          )}
 
           {effectiveTab === 'redistribution' && (
             <RedistributionPage

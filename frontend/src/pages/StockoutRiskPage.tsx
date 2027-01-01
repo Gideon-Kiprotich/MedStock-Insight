@@ -7,9 +7,15 @@ import { AlertTriangle, Filter, Building2, Pill, RefreshCw } from 'lucide-react'
 import { useAuth } from '../context/AuthContext';
 import { isOfficer, scopeFacilities } from '../utils/access';
 
-export const StockoutRiskPage: React.FC = () => {
+interface StockoutRiskPageProps {
+  onCreateOrder?: (prefill: { facilityId: string; medicineId: string }) => void;
+}
+
+export const StockoutRiskPage: React.FC<StockoutRiskPageProps> = ({ onCreateOrder }) => {
   const { user } = useAuth();
   const officer = isOfficer(user);
+  const canCreateOrder =
+    user?.role.code === 'ADMINISTRATOR' || user?.role.code === 'SUPPLY_CHAIN_MANAGER';
   const [assessments, setAssessments] = useState<RiskAssessment[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
@@ -354,6 +360,7 @@ export const StockoutRiskPage: React.FC = () => {
                 <th className="py-3 px-4">Safety Stock</th>
                 <th className="py-3 px-4">Days to Breach</th>
                 <th className="py-3 px-4">Order Timing</th>
+                <th className="py-3 px-4">Order</th>
                 <th className="py-3 px-4">Projected Stockout Date</th>
                 <th className="py-3 px-4">Classification</th>
               </tr>
@@ -388,6 +395,22 @@ export const StockoutRiskPage: React.FC = () => {
                     {item.days_to_breach !== undefined && item.days_to_breach !== null ? `${item.days_to_breach} days` : 'No breach in horizon'}
                   </td>
                   <td className="py-3 px-4">{renderOrderTiming(item)}</td>
+                  <td className="py-3 px-4">
+                    {canCreateOrder && (item.order_too_late === true || Boolean(item.order_by_date)) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCreateOrder?.({
+                            facilityId: item.facility_id,
+                            medicineId: item.medicine_id,
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs"
+                      >
+                        Create order
+                      </button>
+                    )}
+                  </td>
                   <td className="py-3 px-4 text-slate-500">{item.projected_stockout_date || 'N/A'}</td>
                   <td className="py-3 px-4"><DataBadge type="PREDICTED" /></td>
                 </tr>
