@@ -184,7 +184,7 @@ def list_batches(
     today: date | None = None,
 ) -> tuple[list[Batch], int]:
     today = as_of_date(today)
-    filters = []
+    filters = [Batch.quantity > 0]
     if facility_id is not None:
         filters.append(Batch.facility_id == facility_id)
     if medicine_id is not None:
@@ -207,3 +207,33 @@ def list_batches(
         ).all()
     )
     return items, int(total)
+
+
+def count_batches_by_expiry(
+    db: Session,
+    *,
+    facility_id: UUID | None = None,
+    medicine_id: UUID | None = None,
+    expiring_within_days: int = 90,
+    today: date | None = None,
+) -> tuple[int, int]:
+    """Count active batches that are expired and expiring soon."""
+    today = as_of_date(today)
+    base = [Batch.quantity > 0]
+    if facility_id is not None:
+        base.append(Batch.facility_id == facility_id)
+    if medicine_id is not None:
+        base.append(Batch.medicine_id == medicine_id)
+    expired_count = db.scalar(
+        select(func.count()).select_from(Batch).where(*base, Batch.expiry_date < today)
+    ) or 0
+    expiring_count = db.scalar(
+        select(func.count())
+        .select_from(Batch)
+        .where(
+            *base,
+            Batch.expiry_date >= today,
+            Batch.expiry_date <= today + timedelta(days=max(expiring_within_days, 0)),
+        )
+    ) or 0
+    return int(expired_count), int(expiring_count)

@@ -29,6 +29,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
   const primaryNav = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'inventory', label: 'Inventory Balances', icon: Package },
+    { id: 'batches', label: 'Batches', icon: Package },
     { id: 'medicines', label: 'Medicine Catalog', icon: Pill },
     { id: 'forecasts', label: 'Demand Forecasts', icon: TrendingUp },
     { id: 'scenario', label: 'Scenario Analysis', icon: Activity },

@@ -196,6 +196,7 @@ def risk_explanation(
         "assessment_id": assessment.id, "assessed_at": assessment.assessed_at,
         "facility_id": assessment.facility_id, "medicine_id": assessment.medicine_id,
         "current_stock": assessment.inventory_on_hand, "safety_stock": assessment.safety_stock,
+        "expired_quantity": assessment.expired_quantity,
         "forecasted_demand": forecast_demand, "forecast_days": len(points),
         "projected_inventory": projected_end,
         "days_to_breach": assessment.days_to_breach,

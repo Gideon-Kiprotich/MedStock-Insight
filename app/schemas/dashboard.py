@@ -29,6 +29,8 @@ class DashboardSummary(BaseModel):
     order_too_late_count: int = Field(default=0, ge=0)
     pending_redistribution_count: int = Field(default=0, ge=0)
     in_transit_transfer_count: int = Field(default=0, ge=0)
+    expired_batches_count: int = Field(default=0, ge=0)
+    expiring_soon_batches_count: int = Field(default=0, ge=0)
     inventory_health: DashboardInventoryHealth
     data_timestamp: datetime
 

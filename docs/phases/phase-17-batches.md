@@ -216,3 +216,142 @@ Test counts after implementation:
 - Batch consumption and receipt locking rely on the existing facility/balance
   row locks plus batch row locks; SQLite ignores row locks, so concurrency
   verification is provided by the PostgreSQL tests rather than SQLite.
+
+## Phase 17b: Frontend and Minimal Screen Support
+
+### Problem
+The Phase 17a batch API had no operator-facing screen. Receiving stock through
+manual transactions or purchase orders did not ask for batch number or expiry
+date even though the backend accepted them, inventory balances did not show
+expired versus usable stock, the stockout risk worklist did not say when
+expired stock had been excluded, and the dashboard did not surface batch expiry
+counts. There was also no UI to list batches, filter them by expiry, or write
+off a batch with a confirmation step.
+
+### Change
+- Backend support required by the screens:
+  - `list_batches` now filters to `Batch.quantity > 0` in both the data query
+    and total count, so empty batches disappear from the Batches screen and its
+    pagination.
+  - `GET /api/v1/inventory` now returns `expired_quantity` and
+    `usable_quantity` on each balance, scoped through the existing facility
+    access path.
+  - `GET /api/v1/dashboard` `summary` now includes
+    `expired_batches_count` and `expiring_soon_batches_count` (positive-quantity
+    batches expiring within 90 days), respecting facility, medicine, and
+    Inventory Officer facility scoping.
+  - `GET /api/v1/risk-assessments/{id}/explanation` now returns the saved
+    `expired_quantity`.
+- Frontend API/types:
+  - Added `api.getBatches(params)` and batch `expired`/timestamp fields.
+  - Extended inventory balances with expiry fields, risk assessment/explanation
+    with `expired_quantity`, dashboard summary with batch counts, and
+    `createTransaction`/`receivePurchaseOrder` payloads with batch fields.
+- Receiving screens:
+  - Manual receipt (`InventoryPage`) and purchase-order receipt (`OrdersPage`)
+    require batch number and expiry date, reject past expiry dates using local
+    dates, set the expiry input minimum to local today, and send the fields to
+    the Phase 17a receipt paths.
+- New `BatchesPage`:
+  - Facility, medicine, and expiry filters (`Expired`, `Expiring within 30/60/90
+    days`), pagination, batch status badges (`Expired`, `Expiring soon`,
+    `Valid`), and list error state.
+  - Write-off action for Administrators and for Inventory Officers on their own
+    facility's rows only; defaults quantity to the full batch, accepts an
+    optional note, requires a review/confirm step, shows API errors inside the
+    dialog for retry, and refreshes the list after success.
+  - Inventory Officers only see their assigned facility in the filter and
+    queries.
+- Added `Batches` navigation to `Sidebar` and routing in `App`.
+- Inventory balances show `Expired` and `Usable` columns only when at least one
+  displayed balance has expired stock.
+- Stockout Risk shows `Expired stock excluded: N` in the table and explanation
+  dialog only when `N > 0`.
+- Dashboard shows clickable expired and expiring-soon batch count cards that
+  navigate to the Batches page.
+- Updated only the two previously approved existing tests so their receipt
+  submissions fill batch number and expiry date:
+  `frontend/src/test/inventory.test.tsx` and
+  `frontend/src/test/ordering.test.tsx`.
+
+### Files
+- `app/services/batches.py`
+- `app/api/routes/inventory.py`
+- `app/schemas/inventory.py`
+- `app/schemas/dashboard.py`
+- `app/services/dashboard.py`
+- `app/api/routes/decision_support.py`
+- `frontend/src/types/api.ts`
+- `frontend/src/api/client.ts`
+- `frontend/src/pages/InventoryPage.tsx`
+- `frontend/src/pages/OrdersPage.tsx`
+- `frontend/src/pages/StockoutRiskPage.tsx`
+- `frontend/src/pages/DashboardPage.tsx`
+- `frontend/src/pages/BatchesPage.tsx` (new)
+- `frontend/src/App.tsx`
+- `frontend/src/components/layout/Sidebar.tsx`
+- `tests/test_batches_phase17b.py` (new)
+- `frontend/src/test/batches-receiving.test.tsx` (new)
+- `frontend/src/test/batches-page.test.tsx` (new)
+- `frontend/src/test/batches-insights.test.tsx` (new)
+- `frontend/src/test/inventory.test.tsx` (approved batch-field update)
+- `frontend/src/test/ordering.test.tsx` (approved batch-field update)
+- `docs/phases/phase-17-batches.md` (this file)
+
+### Tests
+New Phase 17b backend tests (`tests/test_batches_phase17b.py`, 5 tests):
+- batch list excludes zero-quantity rows from data and pagination total
+- inventory balances expose expired and usable quantities with officer scoping
+- dashboard batch counts use positive quantities, 90-day window, and
+  facility/medicine/officer scoping
+- risk explanation exposes `expired_quantity`
+- write-off role and officer-facility scoping (backend role/facility checks
+  already passed before implementation; kept as regression coverage)
+
+New Phase 17b frontend tests (12 tests across 3 files):
+- manual and purchase-order receipt batch fields, past-date rejection, and
+  local-date payload values
+- Batches page filters, badges, pagination, errors, write-off review/confirm
+  flow, error retry, role/facility restrictions, and sidebar navigation
+- inventory expired/usable display and column hiding, risk table/explanation
+  expired-stock line, and dashboard batch count navigation
+
+Failing-first before implementation:
+```text
+uv run pytest -q tests/test_batches_phase17b.py
+FFFF.                                                                    [100%]
+4 failed, 1 passed
+
+frontend targeted run (5 files: new batch tests plus the two approved updated tests):
+Tests  9 failed, 17 passed
+```
+
+`batches-page.test.tsx` failed at collection because `../pages/BatchesPage` did
+not exist yet.
+
+The failing assertions covered zero-quantity batches in the list, missing
+inventory `expired_quantity`/`usable_quantity`, missing dashboard batch counts,
+missing risk explanation `expired_quantity`, missing batch receipt labels and
+required fields, missing Batches page and navigation, and missing
+inventory/risk/dashboard expiry UI.
+
+### Verification Results
+- `uv run pytest -q`: **244 passed, 8 skipped** (the skipped tests are the
+  optional PostgreSQL/localhost-only tests).
+- `uv run ruff check .`: **All checks passed!**
+- `npm --prefix frontend run lint`: passed (existing warnings only).
+- `npm --prefix frontend test`: **90 passed** across 16 files (including the
+  12 new Phase 17b frontend tests).
+- `npm --prefix frontend run build`: passed (`tsc -b && vite build`).
+
+### Known Limitations
+- Dashboard batch count cards navigate to the Batches page without pre-applying
+  the expired or expiring-soon filter; the operator selects the filter there.
+- Batch list expiry badges use a 90-day "Expiring soon" threshold matching the
+  dashboard count window, independent of the selected list filter window.
+- Batch write-off UI is intentionally limited to the existing
+  `ADJUSTMENT_OUT` ledger transaction path; there is no batch editing or
+  creation screen.
+- Facility-level read isolation remains incomplete elsewhere in the
+  application as documented in the repository guidelines; Phase 17b only adds
+  officer scoping to the new Batches screens and the touched batch endpoints.

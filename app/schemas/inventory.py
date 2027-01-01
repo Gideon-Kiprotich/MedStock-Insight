@@ -53,6 +53,8 @@ class InventoryBalanceResponse(ORMModel):
     facility_id: uuid.UUID
     medicine_id: uuid.UUID
     quantity_on_hand: Decimal
+    expired_quantity: Decimal
+    usable_quantity: Decimal
     updated_at: datetime
 
 

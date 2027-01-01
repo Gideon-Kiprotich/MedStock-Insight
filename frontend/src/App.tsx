@@ -11,6 +11,7 @@ import { RedistributionPage } from './pages/RedistributionPage';
 import { TransferTrackingPage } from './pages/TransferTrackingPage';
 import { OrdersPage, type OrderPrefill } from './pages/OrdersPage';
 import { InventoryPage } from './pages/InventoryPage';
+import { BatchesPage } from './pages/BatchesPage';
 import { ForecastsPage } from './pages/ForecastsPage';
 import { FacilitiesPage } from './pages/FacilitiesPage';
 import { UsersPage } from './pages/UsersPage';
@@ -87,6 +88,8 @@ const MainApp: React.FC = () => {
           {effectiveTab === 'dashboard' && <DashboardPage onNavigate={handleNavigate} />}
 
           {effectiveTab === 'inventory' && <InventoryPage />}
+
+          {effectiveTab === 'batches' && <BatchesPage />}
 
           {effectiveTab === 'medicines' && (
             <MedicinesPage

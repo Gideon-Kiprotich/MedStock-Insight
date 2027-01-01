@@ -64,6 +64,14 @@ const localToday = () => {
   return `${now.getFullYear()}-${month}-${day}`;
 };
 
+const localFutureDay = (days: number) => {
+  const future = new Date();
+  future.setDate(future.getDate() + days);
+  const month = String(future.getMonth() + 1).padStart(2, '0');
+  const day = String(future.getDate()).padStart(2, '0');
+  return `${future.getFullYear()}-${month}-${day}`;
+};
+
 const openForm = async () => {
   render(<InventoryPage />);
   await waitFor(() => expect(api.getFacilities).toHaveBeenCalled());
@@ -74,6 +82,10 @@ const openForm = async () => {
   fireEvent.change(within(form).getByLabelText('Facility'), { target: { value: 'fac-1' } });
   fireEvent.change(within(form).getByLabelText('Medicine'), { target: { value: 'med-1' } });
   fireEvent.change(within(form).getByLabelText('Quantity'), { target: { value: '5' } });
+  fireEvent.change(within(form).getByLabelText('Batch Number'), { target: { value: 'LOT-TEST' } });
+  fireEvent.change(within(form).getByLabelText('Expiry Date'), {
+    target: { value: localFutureDay(30) },
+  });
   return form;
 };
 
