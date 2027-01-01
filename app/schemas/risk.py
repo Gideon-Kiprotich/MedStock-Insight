@@ -27,6 +27,7 @@ class RiskAssessmentResponse(ORMModel):
     projected_stockout_date: date | None
     projected_shortage_units: Decimal
     inventory_on_hand: Decimal
+    expired_quantity: Decimal
     safety_stock: Decimal
     reorder_point: Decimal
     incoming_stock_quantity: Decimal

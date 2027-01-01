@@ -68,12 +68,20 @@ class PurchaseOrderReceive(BaseModel):
         max_length=200,
         validation_alias=AliasChoices("client_request_key", "request_key", "idempotency_key"),
     )
+    batch_number: str | None = None
+    expiry_date: date | None = None
 
     @model_validator(mode="after")
     def validate_key(self) -> "PurchaseOrderReceive":
         self.client_request_key = self.client_request_key.strip()
         if not self.client_request_key:
             raise ValueError("client_request_key is required")
+        if (self.batch_number is None) != (self.expiry_date is None):
+            raise ValueError("batch_number and expiry_date must be provided together")
+        if self.batch_number is not None:
+            self.batch_number = self.batch_number.strip()
+            if not self.batch_number:
+                raise ValueError("batch_number must not be blank")
         return self
 
 

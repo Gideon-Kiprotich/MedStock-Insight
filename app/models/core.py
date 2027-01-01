@@ -425,6 +425,9 @@ class RiskAssessment(Base):
     projected_stockout_date: Mapped[date | None] = mapped_column(Date)
     projected_shortage_units: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     inventory_on_hand: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    expired_quantity: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=Decimal("0.00"), server_default="0.00"
+    )
     safety_stock: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     reorder_point: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     incoming_stock_quantity: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
@@ -523,6 +526,40 @@ class Batch(Base):
     __table_args__ = (
         UniqueConstraint("facility_id", "medicine_id", "batch_number", name="uq_batch_facility_medicine_number"),
     )
+
+    @property
+    def expired(self) -> bool:
+        return self.expiry_date < date.today()
+
+
+class BatchMovement(Base):
+    """Signed movement of a batch quantity tied to the authoritative inventory ledger."""
+
+    __tablename__ = "batch_movements"
+    __table_args__ = (
+        CheckConstraint("quantity <> 0", name="ck_batch_movements_quantity_nonzero"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    transaction_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("inventory_transactions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    batch_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("batches.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    quantity: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    transaction: Mapped[InventoryTransaction] = relationship()
+    batch: Mapped[Batch] = relationship()
 
 
 class RedistributionTransfer(Base):

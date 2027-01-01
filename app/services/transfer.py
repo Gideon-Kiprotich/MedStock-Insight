@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.core import (
     Batch,
+    BatchMovement,
     Facility,
     FacilityMedicinePolicy,
     InventoryBalance,
@@ -22,6 +23,12 @@ from app.models.core import (
 )
 from app.schemas.transfers import TransferCreate
 from app.services.audit import log_audit_event
+from app.services.batches import (
+    add_movement,
+    locked_batches,
+    split_fefo,
+    usable_stock,
+)
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -83,7 +90,7 @@ def create_transfer(
             detail=f"Transfer quantity {payload.quantity} exceeds recommended quantity {recommendation.recommended_quantity}",
         )
 
-    source_balance = db.scalar(
+    db.scalar(
         select(InventoryBalance)
         .where(
             InventoryBalance.facility_id == recommendation.source_facility_id,
@@ -91,7 +98,12 @@ def create_transfer(
         )
         .with_for_update().execution_options(populate_existing=True)
     )
-    available_stock = Decimal(source_balance.quantity_on_hand) if source_balance else Decimal("0")
+    available_stock = usable_stock(
+        db,
+        recommendation.source_facility_id,
+        recommendation.medicine_id,
+        date.today(),
+    )
     if payload.quantity > available_stock:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -100,7 +112,12 @@ def create_transfer(
 
     batch: Batch | None = None
     if payload.batch_id is not None:
-        batch = db.get(Batch, payload.batch_id)
+        batch = db.scalar(
+            select(Batch)
+            .where(Batch.id == payload.batch_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if batch is None:
             raise HTTPException(status_code=404, detail="Batch not found")
         if batch.facility_id != recommendation.source_facility_id:
@@ -188,6 +205,7 @@ def dispatch_transfer(
         )
     )
 
+    today = date.today()
     source_balance = db.scalar(
         select(InventoryBalance)
         .where(
@@ -197,21 +215,34 @@ def dispatch_transfer(
         .with_for_update().execution_options(populate_existing=True)
     )
     current_stock = Decimal(source_balance.quantity_on_hand) if source_balance else Decimal("0")
-    if current_stock < transfer.quantity:
+    source_batches = locked_batches(
+        db, transfer.source_facility_id, transfer.medicine_id, for_update=True
+    )
+    expired_quantity = sum(
+        (
+            Decimal(batch.quantity)
+            for batch in source_batches
+            if batch.expiry_date < today and Decimal(batch.quantity) > 0
+        ),
+        Decimal("0"),
+    )
+    usable = max(current_stock - expired_quantity, Decimal("0"))
+    if usable < transfer.quantity:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Insufficient source inventory ({current_stock}) to dispatch {transfer.quantity}",
+            detail=f"Insufficient source inventory ({usable}) to dispatch {transfer.quantity}",
         )
 
-    if source_policy and (current_stock - transfer.quantity < Decimal(source_policy.safety_stock)):
+    if source_policy and (usable - transfer.quantity < Decimal(source_policy.safety_stock)):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Dispatch would breach source facility safety stock constraint",
         )
 
+    allocations: list[tuple[Batch, Decimal]] = []
     if transfer.batch_id is not None:
-        batch = db.scalar(
-            select(Batch).where(Batch.id == transfer.batch_id).with_for_update().execution_options(populate_existing=True)
+        batch = next(
+            (item for item in source_batches if item.id == transfer.batch_id), None
         )
         if batch is None or Decimal(batch.quantity) < transfer.quantity:
             batch_qty = Decimal(batch.quantity) if batch else Decimal("0")
@@ -219,9 +250,15 @@ def dispatch_transfer(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Insufficient batch quantity ({batch_qty}) to dispatch {transfer.quantity}",
             )
-        if batch.expiry_date < date.today():
+        if batch.expiry_date < today:
             raise HTTPException(status_code=409, detail="Expired batches cannot be dispatched")
         batch.quantity = Decimal(batch.quantity) - transfer.quantity
+        allocations.append((batch, transfer.quantity))
+    else:
+        chosen, _unbatched = split_fefo(source_batches, transfer.quantity, today)
+        for batch, take in chosen:
+            batch.quantity = Decimal(batch.quantity) - take
+            allocations.append((batch, take))
 
     source_balance.quantity_on_hand = current_stock - transfer.quantity
 
@@ -230,13 +267,20 @@ def dispatch_transfer(
         medicine_id=transfer.medicine_id,
         transaction_type=InventoryTransactionType.TRANSFER_OUT,
         quantity=transfer.quantity,
-        transaction_date=date.today(),
+        transaction_date=today,
         reference_number=f"TRANSFER-OUT-{transfer.id}",
         notes=f"Dispatched transfer {transfer.id}",
         created_by=current_user.id,
     )
     db.add(tx_out)
     db.flush()
+    for batch, take in allocations:
+        add_movement(
+            db,
+            transaction_id=tx_out.id,
+            batch_id=batch.id,
+            quantity=-take,
+        )
 
     prev_status = transfer.status.value
     transfer.status = RedistributionTransferStatus.IN_TRANSIT
@@ -303,6 +347,55 @@ def complete_transfer(
     now = datetime.now(timezone.utc)
 
     db.scalar(select(Facility).where(Facility.id == transfer.destination_facility_id).with_for_update())
+
+    manifest: list[tuple[str, date, Decimal]] = []
+    out_tx = db.scalar(
+        select(InventoryTransaction).where(
+            InventoryTransaction.transaction_type == InventoryTransactionType.TRANSFER_OUT,
+            InventoryTransaction.reference_number == f"TRANSFER-OUT-{transfer.id}",
+        )
+    )
+    if out_tx is not None:
+        movements = db.scalars(
+            select(BatchMovement)
+            .where(BatchMovement.transaction_id == out_tx.id)
+            .order_by(BatchMovement.created_at, BatchMovement.id)
+        ).all()
+        for movement in movements:
+            amount = -Decimal(movement.quantity)
+            if amount <= 0:
+                continue
+            source_batch = db.get(Batch, movement.batch_id)
+            if source_batch is not None:
+                manifest.append(
+                    (source_batch.batch_number, source_batch.expiry_date, amount)
+                )
+    if not manifest and transfer.batch_id is not None:
+        source_batch = db.get(Batch, transfer.batch_id)
+        if source_batch is not None:
+            manifest.append(
+                (source_batch.batch_number, source_batch.expiry_date, transfer.quantity)
+            )
+
+    # Validate every destination batch before mutating balances, batches, or the ledger.
+    resolved: list[tuple[Batch | None, str, date, Decimal]] = []
+    for batch_number, expiry_date, amount in manifest:
+        dest_batch = db.scalar(
+            select(Batch)
+            .where(
+                Batch.facility_id == transfer.destination_facility_id,
+                Batch.medicine_id == transfer.medicine_id,
+                Batch.batch_number == batch_number,
+            )
+            .with_for_update().execution_options(populate_existing=True)
+        )
+        if dest_batch is not None and dest_batch.expiry_date != expiry_date:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Destination batch number already exists with a different expiry date",
+            )
+        resolved.append((dest_batch, batch_number, expiry_date, amount))
+
     dest_balance = db.scalar(
         select(InventoryBalance)
         .where(
@@ -322,31 +415,6 @@ def complete_transfer(
 
     dest_balance.quantity_on_hand = Decimal(dest_balance.quantity_on_hand) + transfer.quantity
 
-    if transfer.batch_id is not None:
-        source_batch = db.get(Batch, transfer.batch_id)
-        if source_batch is not None:
-            dest_batch = db.scalar(
-                select(Batch)
-                .where(
-                    Batch.facility_id == transfer.destination_facility_id,
-                    Batch.medicine_id == transfer.medicine_id,
-                    Batch.batch_number == source_batch.batch_number,
-                )
-                .with_for_update().execution_options(populate_existing=True)
-            )
-            if dest_batch is None:
-                dest_batch = Batch(
-                    facility_id=transfer.destination_facility_id,
-                    medicine_id=transfer.medicine_id,
-                    batch_number=source_batch.batch_number,
-                    expiry_date=source_batch.expiry_date,
-                    quantity=transfer.quantity,
-                )
-                db.add(dest_batch)
-                db.flush()
-            else:
-                dest_batch.quantity = Decimal(dest_batch.quantity) + transfer.quantity
-
     tx_in = InventoryTransaction(
         facility_id=transfer.destination_facility_id,
         medicine_id=transfer.medicine_id,
@@ -359,6 +427,25 @@ def complete_transfer(
     )
     db.add(tx_in)
     db.flush()
+    for dest_batch, batch_number, expiry_date, amount in resolved:
+        if dest_batch is None:
+            dest_batch = Batch(
+                facility_id=transfer.destination_facility_id,
+                medicine_id=transfer.medicine_id,
+                batch_number=batch_number,
+                expiry_date=expiry_date,
+                quantity=amount,
+            )
+            db.add(dest_batch)
+            db.flush()
+        else:
+            dest_batch.quantity = Decimal(dest_batch.quantity) + amount
+        add_movement(
+            db,
+            transaction_id=tx_in.id,
+            batch_id=dest_batch.id,
+            quantity=amount,
+        )
 
     prev_status = transfer.status.value
     transfer.status = RedistributionTransferStatus.COMPLETED

@@ -234,7 +234,7 @@ def test_new_scenario_stores_transfers_and_delays_only_purchase_orders(db):
         ),
     )
     record = db.get(AnalyticalExperiment, result["id"])
-    assert record.context["version"] == "scenario-1.2"
+    assert record.context["version"] == "scenario-1.3"
     destination_snapshot = record.context["destination"]
     assert len(destination_snapshot["transfers"]["incoming"]) == 1
     assert destination_snapshot["transfers"]["incoming"][0][0] == (

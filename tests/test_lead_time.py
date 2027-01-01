@@ -171,8 +171,8 @@ def test_new_assessment_snapshots_lead_time_and_survives_policy_edit():
         assert breach_date is not None
         assert assessment.order_by_date == breach_date - timedelta(days=7)
         assert assessment.order_too_late is (assessment.order_by_date < date.today())
-        assert assessment.calculation_version == "1.2"
-        assert CALCULATION_VERSION == "1.2"
+        assert assessment.calculation_version == "1.3"
+        assert CALCULATION_VERSION == "1.3"
 
         policy.lead_time_days = 1
         db.commit()
