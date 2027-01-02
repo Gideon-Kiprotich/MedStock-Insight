@@ -69,6 +69,9 @@ function planRecommendation(overrides: Record<string, unknown> = {}) {
       reason: 'Selected by earliest expiring batch (2027-01-20, within 90 days).',
       distance_km: 12.3456,
       expiry_date_used: '2027-01-20',
+      donor_margin_days: 3,
+      donor_margin_units: 6,
+      plan_surplus_units: 4,
       uncovered_shortage: 3,
       shortage_left_uncovered: 3,
       calculation_version: 'redistribution-1.3',
@@ -126,6 +129,9 @@ describe('Redistribution donor plan', () => {
             reason: 'Selected as nearest available donor (18.5000 km).',
             distance_km: 18.5,
             expiry_date_used: null,
+            donor_margin_days: 3,
+            donor_margin_units: 3,
+            plan_surplus_units: 5,
             uncovered_shortage: 0,
             shortage_left_uncovered: 0,
             calculation_version: 'redistribution-1.3',
@@ -169,5 +175,7 @@ describe('Redistribution donor plan', () => {
     ).toBeInTheDocument();
     expect(within(result).getByText(/Selected as nearest available donor/i)).toBeInTheDocument();
     expect(within(result).getAllByText(/uncovered.*3/i).length).toBeGreaterThan(0);
+    expect(within(result).getAllByText(/margin:\s*3 days/i).length).toBeGreaterThan(0);
+    expect(within(result).getByText(/6 units/i)).toBeInTheDocument();
   });
 });

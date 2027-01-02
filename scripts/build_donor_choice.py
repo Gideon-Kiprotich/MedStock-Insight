@@ -35,10 +35,15 @@ from app.services.forecasting import analysis_transaction_filter
 
 METHOD_LABELS = {"rop": "ROP", "ma7": "MA7", "random_forest": "Random Forest"}
 POLICY_LABELS = {
-    "largest_single": "Largest single donor",
-    "nearest_up_to_3": "Nearest, up to 3 donors",
+    "largest_single": "Single donor",
+    "nearest_up_to_3": "Plan without margin",
+    "nearest_up_to_3_with_margin": "Plan with margin",
 }
-POLICY_ORDER = ("largest_single", "nearest_up_to_3")
+POLICY_ORDER = (
+    "largest_single",
+    "nearest_up_to_3",
+    "nearest_up_to_3_with_margin",
+)
 
 
 def method_label(method: str) -> str:
@@ -183,21 +188,29 @@ def build_markdown(
     lines.append("## Donor choice comparison")
     lines.append("")
     lines.append(
-        "Both policies use the same simulated per-date, per-medicine donor surplus "
-        "(`stock - predicted_demand - safety_stock`, transfer-eligible active "
+        "All three policies use the same simulated per-date, per-medicine donor "
+        "surplus (`stock - predicted_demand - safety_stock`, transfer-eligible active "
         "facilities only), destination ordering (largest predicted shortage first), "
         "actual-shortage coverage, and unsafe-donor definition as the existing "
-        "redistribution simulation. **Largest single donor** is the existing "
-        "single-donor behavior (largest remaining surplus, facility-id tie-break). "
-        "**Nearest, up to 3 donors** orders donors by straight-line haversine "
-        "distance with missing coordinates last, then larger remaining surplus, then "
-        "facility id; it takes from at most three donors per destination, never "
-        "exceeds remaining donor surplus, and skips quantities below one unit."
+        "redistribution simulation. Per destination, coverage counts "
+        "`min(total quantity from all donors, actual shortage)` once, so multiple "
+        "donor transfers cannot count the same destination shortage more than once. "
+        "**Single donor** is the existing largest single donor behavior (largest "
+        "remaining surplus, facility-id tie-break). **Plan without margin** and "
+        "**Plan with margin** follow the nearest, up to 3 donors policy: order donors by "
+        "straight-line haversine distance with missing coordinates last, then larger "
+        "remaining surplus, then facility id; take from at most three donors per "
+        "destination, never exceed remaining donor surplus, and skip quantities "
+        "below one unit. **Plan with margin** first reserves three days of the "
+        "donor's average daily forecast demand "
+        "(`3 * predicted_demand / lead_time_days`, zero when lead time is not "
+        "positive), clamps the remaining plan surplus at zero, and uses that plan "
+        "surplus for donor eligibility, ordering and transfer quantities."
     )
     lines.append("")
     lines.append(
         "**Batch expiry is not simulated in this comparison.** No expiry dates or "
-        "batch quantities are loaded; the nearest policy is distance-only. Mean "
+        "batch quantities are loaded; the nearest policies are distance-only. Mean "
         "distance is the straight-line distance in kilometres across simulated donor "
         "transfers with coordinates available for both facilities; transfers with "
         "missing coordinates are excluded from that mean (and the count of transfers "
@@ -255,8 +268,12 @@ def build_markdown(
         "expiring stock can be used in time."
     )
     lines.append(
-        "- The nearest policy uses at most three donors per destination and is a "
+        "- The plan policies use at most three donors per destination and are a "
         "deterministic feasible allocation, not an optimisation."
+    )
+    lines.append(
+        "- The plan-with-margin policy reserves three days of donor forecast demand "
+        "before allocating surplus; other margin values are not evaluated."
     )
     lines.append(
         "- Shortage and coverage totals add quantities across medicines and "

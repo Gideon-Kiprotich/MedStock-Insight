@@ -29,6 +29,7 @@ from app.services.forecasting import (
     evaluate_series,
 )
 from app.services.geo import facility_distance_km
+from app.services.redistribution import PLAN_DONOR_MARGIN_DAYS
 
 DEFAULT_BOOTSTRAP_ROUNDS = 1000
 DEFAULT_BOOTSTRAP_SEED = 20260930
@@ -82,7 +83,11 @@ class DonorChoiceMetrics:
     distance_transfers: int
 
 
-DONOR_CHOICE_POLICIES = ("largest_single", "nearest_up_to_3")
+DONOR_CHOICE_POLICIES = (
+    "largest_single",
+    "nearest_up_to_3",
+    "nearest_up_to_3_with_margin",
+)
 
 
 def format_metric(value: float | None, digits: int = 4) -> str:
@@ -376,6 +381,7 @@ def _donor_choice_metrics(
     if policy not in DONOR_CHOICE_POLICIES:
         raise ValueError(f"Unsupported donor choice policy: {policy}")
     eligible = set(eligible_facility_ids)
+    with_margin = policy == "nearest_up_to_3_with_margin"
     grouped: dict[tuple[date, UUID], list[BacktestRow]] = defaultdict(list)
     for row in rows:
         if row.method == method:
@@ -395,6 +401,12 @@ def _donor_choice_metrics(
             if row.facility_id not in eligible:
                 continue
             surplus = row.stock - row.predicted_demand - row.safety_stock
+            if with_margin and surplus > 0 and row.lead_time_days > 0:
+                surplus -= (
+                    PLAN_DONOR_MARGIN_DAYS
+                    * row.predicted_demand
+                    / row.lead_time_days
+                )
             if surplus > 0:
                 donor_remaining[row.facility_id] = surplus
         destinations = sorted(
@@ -405,6 +417,7 @@ def _donor_choice_metrics(
         donor_edges: dict[UUID, int] = defaultdict(int)
         for destination in destinations:
             remaining_shortage = destination.predicted_shortage
+            destination_covered = 0.0
             if policy == "largest_single":
                 available = [
                     (remaining, str(facility_id), facility_id)
@@ -421,7 +434,7 @@ def _donor_choice_metrics(
                 donor_given[donor_id] += quantity
                 donor_edges[donor_id] += 1
                 donor_transfers += 1
-                covered_total += min(quantity, max(destination.actual_shortage, 0.0))
+                destination_covered += quantity
                 distance = _transfer_distance_km(
                     destination.facility_id,
                     donor_id,
@@ -461,7 +474,7 @@ def _donor_choice_metrics(
                     donor_edges[donor_id] += 1
                     donor_transfers += 1
                     selected_donors += 1
-                    covered_total += min(quantity, max(destination.actual_shortage, 0.0))
+                    destination_covered += quantity
                     distance = _transfer_distance_km(
                         destination.facility_id,
                         donor_id,
@@ -469,6 +482,10 @@ def _donor_choice_metrics(
                     )
                     if distance is not None:
                         distances.append(distance)
+            covered_total += min(
+                destination_covered,
+                max(destination.actual_shortage, 0.0),
+            )
         for donor_id, given in donor_given.items():
             donor_row = by_facility[donor_id]
             if donor_row.stock - given - donor_row.actual_demand <= donor_row.safety_stock:
@@ -494,11 +511,12 @@ def donor_choice_comparison(
     eligible_facility_ids: set[UUID] | frozenset[UUID] | list[UUID],
     facility_coordinates: dict[UUID, tuple[float, float] | None],
 ) -> dict[str, DonorChoiceMetrics]:
-    """Compare existing largest-single choice with nearest up to three donors.
+    """Compare single-donor choice with nearest up-to-three plans.
 
-    Expiry is deliberately not simulated; the nearest policy uses straight-line
+    Expiry is deliberately not simulated; nearest policies use straight-line
     distance (missing coordinates last), then larger remaining surplus, then
-    facility id, and skips quantities below one unit.
+    facility id, and skip quantities below one unit. The margin policy reserves
+    three days of average daily donor forecast demand before planning transfers.
     """
     return {
         policy: _donor_choice_metrics(

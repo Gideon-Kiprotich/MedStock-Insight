@@ -242,6 +242,91 @@ def test_nearest_up_to_three_puts_missing_coordinates_last_and_excludes_them_fro
     assert metrics.mean_distance_km == pytest.approx(expected_mean)
 
 
+def test_nearest_plan_coverage_counts_destination_actual_shortage_once():
+    medicine = uid(10)
+    donor_a, donor_b, destination = uid(1), uid(2), uid(3)
+    rows = [
+        make_row(
+            facility_id=donor_a,
+            medicine_id=medicine,
+            stock=24,
+            safety_stock=10,
+            predicted_demand=10,
+            actual_demand=0,
+        ),
+        make_row(
+            facility_id=donor_b,
+            medicine_id=medicine,
+            stock=24,
+            safety_stock=10,
+            predicted_demand=10,
+            actual_demand=0,
+        ),
+        make_row(
+            facility_id=destination,
+            medicine_id=medicine,
+            stock=10,
+            safety_stock=10,
+            predicted_demand=20,
+            actual_demand=10,
+            predicted_shortage=10,
+            actual_shortage=3,
+        ),
+    ]
+    coordinates = {
+        donor_a: (0.01, 0.0),
+        donor_b: (0.02, 0.0),
+        destination: (0.0, 0.0),
+    }
+
+    metrics = donor_choice_comparison(
+        rows, "rop", {donor_a, donor_b}, coordinates
+    )["nearest_up_to_3"]
+
+    # Both donors transfer 4 units (8 total), but actual shortage is only 3.
+    assert metrics.donor_transfers == 2
+    assert metrics.covered_actual_shortage == pytest.approx(3.0)
+    assert metrics.actual_shortage == pytest.approx(3.0)
+    assert metrics.coverage == pytest.approx(1.0)
+
+
+def test_plan_with_margin_reserves_three_days_of_donor_forecast_demand():
+    medicine = uid(10)
+    donor, destination = uid(1), uid(2)
+    rows = [
+        # Surplus 10, forecast demand 10 over 5 days => average daily 2;
+        # three-day margin is 6, leaving plan surplus 4.
+        make_row(
+            facility_id=donor,
+            medicine_id=medicine,
+            stock=30,
+            safety_stock=10,
+            predicted_demand=10,
+            actual_demand=0,
+        ),
+        make_row(
+            facility_id=destination,
+            medicine_id=medicine,
+            stock=10,
+            safety_stock=10,
+            predicted_demand=20,
+            actual_demand=10,
+            predicted_shortage=10,
+            actual_shortage=10,
+        ),
+    ]
+    coordinates = {donor: (0.01, 0.0), destination: (0.0, 0.0)}
+
+    comparison = donor_choice_comparison(
+        rows, "rop", {donor}, coordinates
+    )
+
+    assert comparison["nearest_up_to_3"].covered_actual_shortage == pytest.approx(10.0)
+    with_margin = comparison["nearest_up_to_3_with_margin"]
+    assert with_margin.covered_actual_shortage == pytest.approx(4.0)
+    assert with_margin.coverage == pytest.approx(0.4)
+
+
 def test_donor_choice_ties_order_by_surplus_then_facility_id_and_skip_sub_unit():
     medicine = uid(10)
     donor_a, donor_b, tiny, destination = uid(10), uid(20), uid(30), uid(40)

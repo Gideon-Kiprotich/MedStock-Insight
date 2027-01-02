@@ -303,6 +303,11 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
                       <span className="text-slate-700">
                         Distance: {formatPlanDistance(constraints.distance_km)}
                       </span>
+                      {constraints.donor_margin_days != null && (
+                        <span className="text-slate-700">
+                          {`Margin: ${constraints.donor_margin_days} days (${constraints.donor_margin_units ?? 0} units)`}
+                        </span>
+                      )}
                       <span className="text-slate-700">Uncovered: {uncovered} units</span>
                     </div>
                   </div>

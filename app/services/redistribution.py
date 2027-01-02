@@ -35,6 +35,7 @@ CALCULATION_VERSION = "redistribution-1.2"
 PLAN_CALCULATION_VERSION = "redistribution-1.3"
 PLAN_MAX_DONORS = 3
 PLAN_EXPIRY_WINDOW_DAYS = 90
+PLAN_DONOR_MARGIN_DAYS = 3
 DEFAULT_EXPIRY_HOURS = 24
 
 
@@ -469,6 +470,8 @@ def _build_plan_recommendation(
     distance_km: float | None,
     expiry_date_used: date | None,
     uncovered_shortage: Decimal,
+    plan_surplus: Decimal,
+    margin_units: Decimal,
 ) -> RedistributionRecommendation:
     constraints = {
         "same_medicine": True,
@@ -478,7 +481,7 @@ def _build_plan_recommendation(
         "destination_has_policy": True,
         "source_has_forecast": True,
         "destination_has_forecast": True,
-        "source_keeps_safety_stock": quantity <= source_position.available_surplus,
+        "source_keeps_safety_stock": quantity <= plan_surplus,
         "quantity_within_destination_need": quantity <= destination_position.calculated_shortage,
         "source_not_destination": (
             source_position.facility_id != destination_position.facility_id
@@ -497,6 +500,9 @@ def _build_plan_recommendation(
         ),
         "uncovered_shortage": float(uncovered_shortage),
         "shortage_left_uncovered": float(uncovered_shortage),
+        "donor_margin_days": PLAN_DONOR_MARGIN_DAYS,
+        "donor_margin_units": float(margin_units),
+        "plan_surplus_units": float(plan_surplus),
         "calculation_version": PLAN_CALCULATION_VERSION,
     }
     return RedistributionRecommendation(
@@ -506,7 +512,7 @@ def _build_plan_recommendation(
         destination_risk_assessment_id=destination_risk_id,
         status=RedistributionRecommendationStatus.PENDING_REVIEW,
         planning_horizon_days=planning_horizon_days,
-        source_surplus_units=source_position.available_surplus,
+        source_surplus_units=plan_surplus,
         destination_shortage_units=destination_position.calculated_shortage,
         recommended_quantity=quantity,
         source_inventory_before=source_position.current_inventory,
@@ -578,7 +584,9 @@ def generate_donor_plan(
                 Facility.transfer_eligible.is_(True),
             )
         ).all()
-        source_candidates: list[tuple[FacilityStockPosition, Facility]] = []
+        source_candidates: list[
+            tuple[FacilityStockPosition, Facility, Decimal, Decimal]
+        ] = []
         for candidate_facility in candidate_facilities:
             if candidate_facility.id == destination_facility_id:
                 continue
@@ -592,8 +600,23 @@ def generate_donor_plan(
                 )
             except HTTPException:
                 continue
-            if position.available_surplus > 0:
-                source_candidates.append((position, candidate_facility))
+            if position.available_surplus <= 0:
+                continue
+            if planning_horizon_days > 0:
+                margin_units = _quantize(
+                    Decimal(PLAN_DONOR_MARGIN_DAYS)
+                    * position.forecast_demand
+                    / Decimal(planning_horizon_days)
+                )
+            else:
+                margin_units = _quantize(Decimal("0"))
+            plan_surplus = max(
+                position.available_surplus - margin_units, Decimal("0")
+            )
+            if plan_surplus > 0:
+                source_candidates.append(
+                    (position, candidate_facility, margin_units, plan_surplus)
+                )
 
         if not source_candidates:
             raise HTTPException(
@@ -602,7 +625,9 @@ def generate_donor_plan(
             )
 
         today = date.today()
-        candidate_ids = [position.facility_id for position, _ in source_candidates]
+        candidate_ids = [
+            position.facility_id for position, _, _, _ in source_candidates
+        ]
         expiry_rows = db.execute(
             select(Batch.facility_id, func.min(Batch.expiry_date))
             .where(
@@ -617,9 +642,16 @@ def generate_donor_plan(
         earliest_expiry = {facility_id: expiry for facility_id, expiry in expiry_rows}
 
         ranked_donors: list[
-            tuple[FacilityStockPosition, Facility, date | None, float | None]
+            tuple[
+                FacilityStockPosition,
+                Facility,
+                date | None,
+                float | None,
+                Decimal,
+                Decimal,
+            ]
         ] = []
-        for position, facility in source_candidates:
+        for position, facility, margin_units, plan_surplus in source_candidates:
             expiry_date = earliest_expiry.get(position.facility_id)
             distance_km = facility_distance_km(
                 destination.latitude,
@@ -627,12 +659,28 @@ def generate_donor_plan(
                 facility.latitude,
                 facility.longitude,
             )
-            ranked_donors.append((position, facility, expiry_date, distance_km))
+            ranked_donors.append(
+                (
+                    position,
+                    facility,
+                    expiry_date,
+                    distance_km,
+                    margin_units,
+                    plan_surplus,
+                )
+            )
 
         def donor_order(
-            item: tuple[FacilityStockPosition, Facility, date | None, float | None],
+            item: tuple[
+                FacilityStockPosition,
+                Facility,
+                date | None,
+                float | None,
+                Decimal,
+                Decimal,
+            ],
         ) -> tuple:
-            position, _, expiry_date, distance_km = item
+            position, _, expiry_date, distance_km, _, plan_surplus = item
             expiry_key = (
                 (0, expiry_date.toordinal()) if expiry_date is not None else (1, 0)
             )
@@ -642,7 +690,7 @@ def generate_donor_plan(
             return (
                 expiry_key,
                 distance_key,
-                -position.available_surplus,
+                -plan_surplus,
                 str(position.facility_id),
             )
 
@@ -656,12 +704,21 @@ def generate_donor_plan(
                 float | None,
                 str,
                 int,
+                Decimal,
+                Decimal,
             ]
         ] = []
-        for position, _, expiry_date, distance_km in ranked_donors:
+        for (
+            position,
+            _,
+            expiry_date,
+            distance_km,
+            margin_units,
+            plan_surplus,
+        ) in ranked_donors:
             if len(selected) >= PLAN_MAX_DONORS or remaining_shortage < Decimal("1"):
                 break
-            quantity = _quantize(min(position.available_surplus, remaining_shortage))
+            quantity = _quantize(min(plan_surplus, remaining_shortage))
             if quantity < Decimal("1"):
                 continue
             rank = len(selected) + 1
@@ -673,6 +730,8 @@ def generate_donor_plan(
                     distance_km,
                     _plan_reason(rank, expiry_date, distance_km),
                     rank,
+                    plan_surplus,
+                    margin_units,
                 )
             )
             remaining_shortage -= quantity
@@ -699,6 +758,8 @@ def generate_donor_plan(
             distance_km,
             reason,
             rank,
+            plan_surplus,
+            margin_units,
         ) in selected:
             recommendation = _build_plan_recommendation(
                 source_position=source_position,
@@ -713,6 +774,8 @@ def generate_donor_plan(
                 distance_km=distance_km,
                 expiry_date_used=expiry_date,
                 uncovered_shortage=uncovered_shortage,
+                plan_surplus=plan_surplus,
+                margin_units=margin_units,
             )
             db.add(recommendation)
             recommendations.append(recommendation)

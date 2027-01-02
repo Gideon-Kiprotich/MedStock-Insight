@@ -34,6 +34,7 @@ from app.models.core import (
 from app.services.redistribution import (
     CALCULATION_VERSION,
     PLAN_CALCULATION_VERSION,
+    PLAN_DONOR_MARGIN_DAYS,
     generate_donor_plan,
     generate_recommendation,
 )
@@ -179,7 +180,7 @@ def _build_network(
         db.flush()
         facilities[spec["code"]] = facility
         surplus = Decimal(spec.get("surplus", "0"))
-        demand = Decimal(spec.get("demand", "1"))
+        demand = Decimal(spec.get("demand", "0"))
         safety = Decimal(spec.get("safety", "10"))
         batch_specs = spec.get("batches", [])
         expired_quantity = sum(
@@ -630,6 +631,126 @@ def test_existing_generate_behavior_is_unchanged_and_plan_version_is_bumped(plan
         for rec in plan.recommendations
     )
     assert PLAN_CALCULATION_VERSION != CALCULATION_VERSION
+
+
+def test_plan_applies_three_day_donor_margin_and_records_it(plan_db):
+    env = _build_network(
+        plan_db,
+        destination_shortage=Decimal("10"),
+        donors=[
+            {
+                "code": "MARGIN",
+                "lat": 0.0,
+                "lon": 0.0,
+                "surplus": "10",
+                "demand": "2",
+            },
+        ],
+    )
+
+    result = _plan(env)
+
+    assert PLAN_DONOR_MARGIN_DAYS == 3
+    recommendation = result.recommendations[0]
+    assert recommendation.recommended_quantity == Decimal("4.00")
+    assert recommendation.source_surplus_units == Decimal("4.00")
+    assert result.uncovered_shortage == Decimal("6.00")
+    constraints = recommendation.constraint_results
+    assert constraints["donor_margin_days"] == 3
+    assert constraints["donor_margin_units"] == pytest.approx(6.0)
+    assert constraints["plan_surplus_units"] == pytest.approx(4.0)
+
+
+def test_plan_margin_never_below_zero_and_skips_zero_plan_surplus(plan_db):
+    env = _build_network(
+        plan_db,
+        destination_shortage=Decimal("5"),
+        donors=[
+            {
+                "code": "WIPED",
+                "lat": 0.0,
+                "lon": 0.0,
+                "surplus": "5",
+                "demand": "2",
+            },
+            {
+                "code": "USABLE",
+                "lat": 0.1,
+                "lon": 0.0,
+                "surplus": "5",
+                "demand": "1",
+            },
+        ],
+    )
+
+    result = _plan(env)
+
+    assert [rec.source_facility_id for rec in result.recommendations] == [
+        env.facilities["USABLE"].id,
+    ]
+    assert result.recommendations[0].recommended_quantity == Decimal("2.00")
+    assert result.recommendations[0].constraint_results["plan_surplus_units"] == pytest.approx(
+        2.0
+    )
+    assert result.uncovered_shortage == Decimal("3.00")
+
+
+def test_plan_orders_by_plan_surplus_after_margin(plan_db):
+    env = _build_network(
+        plan_db,
+        destination_shortage=Decimal("5"),
+        donors=[
+            {
+                "code": "HIGH-CURRENT",
+                "lat": 0.0,
+                "lon": 0.0,
+                "surplus": "10",
+                "demand": "2",
+            },
+            {
+                "code": "HIGH-PLAN",
+                "lat": 0.0,
+                "lon": 0.0,
+                "surplus": "5",
+                "demand": "0",
+            },
+        ],
+    )
+
+    result = _plan(env)
+
+    assert len(result.recommendations) == 1
+    assert result.recommendations[0].source_facility_id == env.facilities["HIGH-PLAN"].id
+    assert result.recommendations[0].recommended_quantity == Decimal("5.00")
+
+
+def test_single_donor_generation_does_not_apply_plan_margin(plan_db):
+    env = _build_network(
+        plan_db,
+        destination_shortage=Decimal("10"),
+        with_users=True,
+        donors=[
+            {
+                "code": "DONOR",
+                "lat": 0.0,
+                "lon": 0.0,
+                "surplus": "10",
+                "demand": "2",
+            },
+        ],
+    )
+
+    old = generate_recommendation(
+        env.db,
+        env.destination.id,
+        env.medicine.id,
+        HORIZON,
+        env.actor.id,
+    )
+
+    assert old.recommended_quantity == Decimal("10.00")
+    assert "donor_margin_days" not in old.constraint_results
+    assert "donor_margin_units" not in old.constraint_results
 
 
 @pytest.fixture
