@@ -368,6 +368,18 @@ export interface RedistributionRecommendation {
   created_at: string;
 }
 
+export interface RedistributionPlan {
+  destination_facility_id: string;
+  medicine_id: string;
+  planning_horizon_days: number;
+  destination_shortage_units: number;
+  covered_quantity: number;
+  uncovered_shortage: number;
+  shortage_left_uncovered: number;
+  calculation_version: string;
+  recommendations: RedistributionRecommendation[];
+}
+
 export interface RedistributionTransfer {
   id: string;
   recommendation_id: string;

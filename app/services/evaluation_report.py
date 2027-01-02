@@ -28,6 +28,7 @@ from app.services.forecasting import (
     build_demand_series,
     evaluate_series,
 )
+from app.services.geo import facility_distance_km
 
 DEFAULT_BOOTSTRAP_ROUNDS = 1000
 DEFAULT_BOOTSTRAP_SEED = 20260930
@@ -67,6 +68,21 @@ class RedistributionMetrics:
     donor_transfers: int
     unsafe_donor_transfers: int
     unsafe_donor_rate: float | None
+
+
+@dataclass(frozen=True)
+class DonorChoiceMetrics:
+    covered_actual_shortage: float
+    actual_shortage: float
+    coverage: float | None
+    donor_transfers: int
+    unsafe_donor_transfers: int
+    unsafe_donor_rate: float | None
+    mean_distance_km: float | None
+    distance_transfers: int
+
+
+DONOR_CHOICE_POLICIES = ("largest_single", "nearest_up_to_3")
 
 
 def format_metric(value: float | None, digits: int = 4) -> str:
@@ -331,6 +347,169 @@ def redistribution_coverage(
         unsafe_donor_transfers=unsafe_donor_transfers,
         unsafe_donor_rate=_ratio(unsafe_donor_transfers, donor_transfers),
     )
+
+
+def _transfer_distance_km(
+    destination_id: UUID,
+    donor_id: UUID,
+    facility_coordinates: dict[UUID, tuple[float, float] | None],
+) -> float | None:
+    destination_coords = facility_coordinates.get(destination_id)
+    donor_coords = facility_coordinates.get(donor_id)
+    if destination_coords is None or donor_coords is None:
+        return None
+    return facility_distance_km(
+        destination_coords[0],
+        destination_coords[1],
+        donor_coords[0],
+        donor_coords[1],
+    )
+
+
+def _donor_choice_metrics(
+    rows: list[BacktestRow],
+    method: str,
+    eligible_facility_ids: set[UUID] | frozenset[UUID] | list[UUID],
+    facility_coordinates: dict[UUID, tuple[float, float] | None],
+    policy: str,
+) -> DonorChoiceMetrics:
+    if policy not in DONOR_CHOICE_POLICIES:
+        raise ValueError(f"Unsupported donor choice policy: {policy}")
+    eligible = set(eligible_facility_ids)
+    grouped: dict[tuple[date, UUID], list[BacktestRow]] = defaultdict(list)
+    for row in rows:
+        if row.method == method:
+            grouped[(row.as_of_date, row.medicine_id)].append(row)
+
+    covered_total = 0.0
+    actual_total = 0.0
+    donor_transfers = 0
+    unsafe_donor_transfers = 0
+    distances: list[float] = []
+
+    for group_rows in grouped.values():
+        actual_total += sum(max(row.actual_shortage, 0.0) for row in group_rows)
+        by_facility = {row.facility_id: row for row in group_rows}
+        donor_remaining: dict[UUID, float] = {}
+        for row in group_rows:
+            if row.facility_id not in eligible:
+                continue
+            surplus = row.stock - row.predicted_demand - row.safety_stock
+            if surplus > 0:
+                donor_remaining[row.facility_id] = surplus
+        destinations = sorted(
+            (row for row in group_rows if row.predicted_shortage > 0),
+            key=lambda row: (-row.predicted_shortage, str(row.facility_id)),
+        )
+        donor_given: dict[UUID, float] = defaultdict(float)
+        donor_edges: dict[UUID, int] = defaultdict(int)
+        for destination in destinations:
+            remaining_shortage = destination.predicted_shortage
+            if policy == "largest_single":
+                available = [
+                    (remaining, str(facility_id), facility_id)
+                    for facility_id, remaining in donor_remaining.items()
+                    if remaining > 0
+                ]
+                if not available:
+                    continue
+                remaining, _, donor_id = max(available)
+                quantity = min(remaining, remaining_shortage)
+                if quantity <= 0:
+                    continue
+                donor_remaining[donor_id] -= quantity
+                donor_given[donor_id] += quantity
+                donor_edges[donor_id] += 1
+                donor_transfers += 1
+                covered_total += min(quantity, max(destination.actual_shortage, 0.0))
+                distance = _transfer_distance_km(
+                    destination.facility_id,
+                    donor_id,
+                    facility_coordinates,
+                )
+                if distance is not None:
+                    distances.append(distance)
+            else:
+                def donor_order(donor_id: UUID) -> tuple:
+                    distance = _transfer_distance_km(
+                        destination.facility_id,
+                        donor_id,
+                        facility_coordinates,
+                    )
+                    distance_key = (
+                        (0, distance) if distance is not None else (1, 0.0)
+                    )
+                    return (
+                        distance_key,
+                        -donor_remaining[donor_id],
+                        str(donor_id),
+                    )
+
+                selected_donors = 0
+                for donor_id in sorted(
+                    (donor_id for donor_id, remaining in donor_remaining.items() if remaining > 0),
+                    key=donor_order,
+                ):
+                    if selected_donors >= 3 or remaining_shortage < 1:
+                        break
+                    quantity = min(donor_remaining[donor_id], remaining_shortage)
+                    if quantity < 1:
+                        continue
+                    donor_remaining[donor_id] -= quantity
+                    remaining_shortage -= quantity
+                    donor_given[donor_id] += quantity
+                    donor_edges[donor_id] += 1
+                    donor_transfers += 1
+                    selected_donors += 1
+                    covered_total += min(quantity, max(destination.actual_shortage, 0.0))
+                    distance = _transfer_distance_km(
+                        destination.facility_id,
+                        donor_id,
+                        facility_coordinates,
+                    )
+                    if distance is not None:
+                        distances.append(distance)
+        for donor_id, given in donor_given.items():
+            donor_row = by_facility[donor_id]
+            if donor_row.stock - given - donor_row.actual_demand <= donor_row.safety_stock:
+                unsafe_donor_transfers += donor_edges[donor_id]
+
+    return DonorChoiceMetrics(
+        covered_actual_shortage=covered_total,
+        actual_shortage=actual_total,
+        coverage=_ratio(covered_total, actual_total),
+        donor_transfers=donor_transfers,
+        unsafe_donor_transfers=unsafe_donor_transfers,
+        unsafe_donor_rate=_ratio(unsafe_donor_transfers, donor_transfers),
+        mean_distance_km=(
+            sum(distances) / len(distances) if distances else None
+        ),
+        distance_transfers=len(distances),
+    )
+
+
+def donor_choice_comparison(
+    rows: list[BacktestRow],
+    method: str,
+    eligible_facility_ids: set[UUID] | frozenset[UUID] | list[UUID],
+    facility_coordinates: dict[UUID, tuple[float, float] | None],
+) -> dict[str, DonorChoiceMetrics]:
+    """Compare existing largest-single choice with nearest up to three donors.
+
+    Expiry is deliberately not simulated; the nearest policy uses straight-line
+    distance (missing coordinates last), then larger remaining surplus, then
+    facility id, and skips quantities below one unit.
+    """
+    return {
+        policy: _donor_choice_metrics(
+            rows,
+            method,
+            eligible_facility_ids,
+            facility_coordinates,
+            policy,
+        )
+        for policy in DONOR_CHOICE_POLICIES
+    }
 
 
 def _forecast_error_for_series(

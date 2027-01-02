@@ -6,10 +6,11 @@ from decimal import ROUND_FLOOR, Decimal
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.core import (
+    Batch,
     Facility,
     FacilityMedicinePolicy,
     ForecastPoint,
@@ -27,9 +28,13 @@ from app.models.core import (
 )
 from app.services.audit import log_audit_event
 from app.services.batches import usable_stock
+from app.services.geo import facility_distance_km
 from app.services.risk import calculate_risk, usable_forecast_points
 
 CALCULATION_VERSION = "redistribution-1.2"
+PLAN_CALCULATION_VERSION = "redistribution-1.3"
+PLAN_MAX_DONORS = 3
+PLAN_EXPIRY_WINDOW_DAYS = 90
 DEFAULT_EXPIRY_HOURS = 24
 
 
@@ -44,6 +49,19 @@ class FacilityStockPosition:
     projected_end_inventory: Decimal
     available_surplus: Decimal
     calculated_shortage: Decimal
+
+
+@dataclass(frozen=True)
+class DonorPlanResult:
+    destination_facility_id: UUID
+    medicine_id: UUID
+    planning_horizon_days: int
+    destination_shortage_units: Decimal
+    covered_quantity: Decimal
+    uncovered_shortage: Decimal
+    shortage_left_uncovered: Decimal
+    recommendations: list[RedistributionRecommendation]
+    calculation_version: str = PLAN_CALCULATION_VERSION
 
 
 def _quantize(value: Decimal) -> Decimal:
@@ -415,6 +433,306 @@ def generate_recommendation(
     db.refresh(recommendation)
     return recommendation
 
+
+def _plan_reason(
+    rank: int,
+    expiry_date: date | None,
+    distance_km: float | None,
+) -> str:
+    if expiry_date is not None:
+        return (
+            f"Rank {rank}: donor has an unexpired batch expiring within 90 days "
+            f"({expiry_date.isoformat()}); earliest expiry is considered before distance."
+        )
+    if distance_km is not None:
+        return (
+            f"Rank {rank}: nearest available donor after expiring stock "
+            f"({distance_km:.2f} km straight-line)."
+        )
+    return (
+        f"Rank {rank}: selected after donors with coordinates because facility "
+        "coordinates are unavailable."
+    )
+
+
+def _build_plan_recommendation(
+    *,
+    source_position: FacilityStockPosition,
+    destination_position: FacilityStockPosition,
+    destination_risk_id: UUID | None,
+    planning_horizon_days: int,
+    quantity: Decimal,
+    created_by: UUID,
+    expires_at: datetime,
+    rank: int,
+    reason: str,
+    distance_km: float | None,
+    expiry_date_used: date | None,
+    uncovered_shortage: Decimal,
+) -> RedistributionRecommendation:
+    constraints = {
+        "same_medicine": True,
+        "source_is_active": True,
+        "destination_is_active": True,
+        "source_has_policy": True,
+        "destination_has_policy": True,
+        "source_has_forecast": True,
+        "destination_has_forecast": True,
+        "source_keeps_safety_stock": quantity <= source_position.available_surplus,
+        "quantity_within_destination_need": quantity <= destination_position.calculated_shortage,
+        "source_not_destination": (
+            source_position.facility_id != destination_position.facility_id
+        ),
+    }
+    constraints["recommendation_feasible"] = all(constraints.values())
+    if not constraints["recommendation_feasible"]:
+        raise HTTPException(status_code=422, detail="Redistribution constraints are not satisfied")
+
+    metadata = {
+        "rank": rank,
+        "reason": reason,
+        "distance_km": None if distance_km is None else round(distance_km, 6),
+        "expiry_date_used": (
+            expiry_date_used.isoformat() if expiry_date_used is not None else None
+        ),
+        "uncovered_shortage": float(uncovered_shortage),
+        "shortage_left_uncovered": float(uncovered_shortage),
+        "calculation_version": PLAN_CALCULATION_VERSION,
+    }
+    return RedistributionRecommendation(
+        source_facility_id=source_position.facility_id,
+        destination_facility_id=destination_position.facility_id,
+        medicine_id=destination_position.medicine_id,
+        destination_risk_assessment_id=destination_risk_id,
+        status=RedistributionRecommendationStatus.PENDING_REVIEW,
+        planning_horizon_days=planning_horizon_days,
+        source_surplus_units=source_position.available_surplus,
+        destination_shortage_units=destination_position.calculated_shortage,
+        recommended_quantity=quantity,
+        source_inventory_before=source_position.current_inventory,
+        destination_inventory_before=destination_position.current_inventory,
+        source_safety_stock=source_position.safety_stock,
+        destination_safety_stock=destination_position.safety_stock,
+        source_projected_end_inventory=source_position.projected_end_inventory,
+        destination_projected_end_inventory=destination_position.projected_end_inventory,
+        constraint_results=constraints | metadata,
+        expires_at=expires_at,
+        created_by=created_by,
+    )
+
+
+def generate_donor_plan(
+    db: Session,
+    destination_facility_id: UUID,
+    medicine_id: UUID,
+    planning_horizon_days: int,
+    created_by: UUID,
+    destination_forecast_run_id: UUID | None = None,
+) -> DonorPlanResult:
+    """Create a deterministic multi-donor plan atomically for one destination."""
+    try:
+        medicine = db.scalar(
+            select(Medicine)
+            .where(Medicine.id == medicine_id, Medicine.is_active.is_(True))
+            .with_for_update()
+        )
+        destination = db.scalar(
+            select(Facility).where(
+                Facility.id == destination_facility_id,
+                Facility.is_active.is_(True),
+            )
+        )
+        if medicine is None:
+            raise HTTPException(status_code=404, detail="Medicine not found or inactive")
+        if destination is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Destination facility not found or inactive",
+            )
+        if not destination.transfer_eligible:
+            raise HTTPException(
+                status_code=422,
+                detail="Facility is outside the demonstration redistribution network",
+            )
+
+        destination_position = _get_position(
+            db,
+            destination_facility_id,
+            medicine_id,
+            planning_horizon_days,
+            destination_forecast_run_id,
+        )
+        destination_risk = _latest_risk_assessment(db, destination_facility_id, medicine_id)
+        if destination_position.calculated_shortage <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Destination has no calculated shortage for the planning horizon "
+                    "after open recommendations and transfers"
+                ),
+            )
+
+        candidate_facilities = db.scalars(
+            select(Facility).where(
+                Facility.is_active.is_(True),
+                Facility.transfer_eligible.is_(True),
+            )
+        ).all()
+        source_candidates: list[tuple[FacilityStockPosition, Facility]] = []
+        for candidate_facility in candidate_facilities:
+            if candidate_facility.id == destination_facility_id:
+                continue
+            try:
+                position = _get_position(
+                    db,
+                    candidate_facility.id,
+                    medicine_id,
+                    planning_horizon_days,
+                    None,
+                )
+            except HTTPException:
+                continue
+            if position.available_surplus > 0:
+                source_candidates.append((position, candidate_facility))
+
+        if not source_candidates:
+            raise HTTPException(
+                status_code=422,
+                detail="NO_FEASIBLE_DONOR: No eligible facility has available surplus",
+            )
+
+        today = date.today()
+        candidate_ids = [position.facility_id for position, _ in source_candidates]
+        expiry_rows = db.execute(
+            select(Batch.facility_id, func.min(Batch.expiry_date))
+            .where(
+                Batch.medicine_id == medicine_id,
+                Batch.facility_id.in_(candidate_ids),
+                Batch.quantity > 0,
+                Batch.expiry_date >= today,
+                Batch.expiry_date <= today + timedelta(days=PLAN_EXPIRY_WINDOW_DAYS),
+            )
+            .group_by(Batch.facility_id)
+        ).all()
+        earliest_expiry = {facility_id: expiry for facility_id, expiry in expiry_rows}
+
+        ranked_donors: list[
+            tuple[FacilityStockPosition, Facility, date | None, float | None]
+        ] = []
+        for position, facility in source_candidates:
+            expiry_date = earliest_expiry.get(position.facility_id)
+            distance_km = facility_distance_km(
+                destination.latitude,
+                destination.longitude,
+                facility.latitude,
+                facility.longitude,
+            )
+            ranked_donors.append((position, facility, expiry_date, distance_km))
+
+        def donor_order(
+            item: tuple[FacilityStockPosition, Facility, date | None, float | None],
+        ) -> tuple:
+            position, _, expiry_date, distance_km = item
+            expiry_key = (
+                (0, expiry_date.toordinal()) if expiry_date is not None else (1, 0)
+            )
+            distance_key = (
+                (0, distance_km) if distance_km is not None else (1, 0.0)
+            )
+            return (
+                expiry_key,
+                distance_key,
+                -position.available_surplus,
+                str(position.facility_id),
+            )
+
+        ranked_donors.sort(key=donor_order)
+        remaining_shortage = destination_position.calculated_shortage
+        selected: list[
+            tuple[
+                FacilityStockPosition,
+                Decimal,
+                date | None,
+                float | None,
+                str,
+                int,
+            ]
+        ] = []
+        for position, _, expiry_date, distance_km in ranked_donors:
+            if len(selected) >= PLAN_MAX_DONORS or remaining_shortage < Decimal("1"):
+                break
+            quantity = _quantize(min(position.available_surplus, remaining_shortage))
+            if quantity < Decimal("1"):
+                continue
+            rank = len(selected) + 1
+            selected.append(
+                (
+                    position,
+                    quantity,
+                    expiry_date,
+                    distance_km,
+                    _plan_reason(rank, expiry_date, distance_km),
+                    rank,
+                )
+            )
+            remaining_shortage -= quantity
+
+        if not selected:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "NO_FEASIBLE_DONOR: No donor has at least one unit of available surplus"
+                ),
+            )
+
+        uncovered_shortage = _quantize(max(remaining_shortage, Decimal("0")))
+        covered_quantity = _quantize(
+            destination_position.calculated_shortage - uncovered_shortage
+        )
+        now = datetime.now(timezone.utc)
+        expires_at = now + timedelta(hours=DEFAULT_EXPIRY_HOURS)
+        recommendations: list[RedistributionRecommendation] = []
+        for (
+            source_position,
+            quantity,
+            expiry_date,
+            distance_km,
+            reason,
+            rank,
+        ) in selected:
+            recommendation = _build_plan_recommendation(
+                source_position=source_position,
+                destination_position=destination_position,
+                destination_risk_id=destination_risk.id if destination_risk else None,
+                planning_horizon_days=planning_horizon_days,
+                quantity=quantity,
+                created_by=created_by,
+                expires_at=expires_at,
+                rank=rank,
+                reason=reason,
+                distance_km=distance_km,
+                expiry_date_used=expiry_date,
+                uncovered_shortage=uncovered_shortage,
+            )
+            db.add(recommendation)
+            recommendations.append(recommendation)
+        db.commit()
+        for recommendation in recommendations:
+            db.refresh(recommendation)
+    except Exception:
+        db.rollback()
+        raise
+
+    return DonorPlanResult(
+        destination_facility_id=destination_facility_id,
+        medicine_id=medicine_id,
+        planning_horizon_days=planning_horizon_days,
+        destination_shortage_units=destination_position.calculated_shortage,
+        covered_quantity=covered_quantity,
+        uncovered_shortage=uncovered_shortage,
+        shortage_left_uncovered=uncovered_shortage,
+        recommendations=recommendations,
+    )
 
 
 def _ensure_utc(dt: datetime) -> datetime:

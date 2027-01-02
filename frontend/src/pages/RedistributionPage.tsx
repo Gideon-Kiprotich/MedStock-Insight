@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type {
   Facility,
   Medicine,
+  RedistributionPlan,
   RedistributionRecommendation,
   RecommendationExplanation,
   RedistributionRecommendationStatus,
@@ -42,6 +43,8 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
   const [decisionNote, setDecisionNote] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showGenerateModal, setShowGenerateModal] = useState(false);
+  const [generateMode, setGenerateMode] = useState<'plan' | 'single'>('plan');
+  const [planResult, setPlanResult] = useState<RedistributionPlan | null>(null);
 
   // Generate form state
   const [genDestId, setGenDestId] = useState('');
@@ -137,21 +140,41 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
     setActionLoading(true);
     setErrorMsg(null);
     try {
-      const created = await api.generateRecommendation({
-        destination_facility_id: genDestId,
-        medicine_id: genMedId,
-        planning_horizon_days: Number(genHorizon),
-      });
-      setSelectedRec(created);
+      if (generateMode === 'plan') {
+        const plan = await api.generateDonorPlan({
+          destination_facility_id: genDestId,
+          medicine_id: genMedId,
+          planning_horizon_days: Number(genHorizon),
+        });
+        setPlanResult(plan);
+      } else {
+        const created = await api.generateRecommendation({
+          destination_facility_id: genDestId,
+          medicine_id: genMedId,
+          planning_horizon_days: Number(genHorizon),
+        });
+        setPlanResult(null);
+        setSelectedRec(created);
+      }
       setShowGenerateModal(false);
       setGenDestId('');
       setGenMedId('');
       await loadData();
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to generate redistribution recommendation.');
+      setErrorMsg(
+        err?.message ||
+          (generateMode === 'plan'
+            ? 'Failed to generate donor plan.'
+            : 'Failed to generate redistribution recommendation.'),
+      );
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const formatPlanDistance = (value: unknown) => {
+    if (typeof value !== 'number' || Number.isNaN(value)) return 'Distance unavailable';
+    return `${value.toFixed(2)} km`;
   };
 
   const getStatusBadge = (status: RedistributionRecommendationStatus) => {
@@ -182,13 +205,27 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
 
         <div className="flex items-center gap-3">
           {canApprove && (
-            <button
-              onClick={() => setShowGenerateModal(true)}
-              className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-lg shadow-amber-900/30"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Generate Recommendation</span>
-            </button>
+            <>
+              <button
+                onClick={() => {
+                  setGenerateMode('plan');
+                  setShowGenerateModal(true);
+                }}
+                className="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-lg shadow-indigo-900/20"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Generate donor plan</span>
+              </button>
+              <button
+                onClick={() => {
+                  setGenerateMode('single');
+                  setShowGenerateModal(true);
+                }}
+                className="px-3.5 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-semibold inline-flex items-center gap-2"
+              >
+                <span>Generate Recommendation</span>
+              </button>
+            </>
           )}
 
           <button
@@ -221,6 +258,64 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
           <span>Recommendation requires human review and approval before transfer execution.</span>
         </div>
       </div>
+
+      {/* Donor Plan Result */}
+      {planResult && (
+        <div
+          data-testid="donor-plan-result"
+          className="bg-white border border-indigo-200 rounded-xl p-5 shadow-sm space-y-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Donor Plan Result</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {getFacilityName(planResult.destination_facility_id)} · {getMedicineName(planResult.medicine_id)} · {planResult.planning_horizon_days} days
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs">
+              <div className="text-right">
+                <span className="block text-slate-500">Covered shortage</span>
+                <strong className="text-emerald-700">{planResult.covered_quantity}</strong>
+              </div>
+              <div className="text-right">
+                <span className="block text-slate-500">Uncovered shortage</span>
+                <strong className="text-amber-700">{planResult.uncovered_shortage} units</strong>
+              </div>
+            </div>
+          </div>
+          <div className="space-y-3">
+            {planResult.recommendations.map((rec) => {
+              const constraints = rec.constraint_results || {};
+              const uncovered =
+                constraints.uncovered_shortage ?? planResult.uncovered_shortage;
+              return (
+                <div
+                  key={rec.id}
+                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-slate-900">
+                      <Building2 className="w-4 h-4 text-emerald-700" />
+                      <span>{getFacilityName(rec.source_facility_id)}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 font-semibold">
+                      <span className="text-amber-700">{rec.recommended_quantity} units</span>
+                      <span className="text-slate-700">
+                        Distance: {formatPlanDistance(constraints.distance_km)}
+                      </span>
+                      <span className="text-slate-700">Uncovered: {uncovered} units</span>
+                    </div>
+                  </div>
+                  <p className="text-slate-600">
+                    <span className="font-semibold text-slate-700">Reason:</span>{' '}
+                    {constraints.reason || 'Selected by the donor plan rules.'}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Status Filter */}
       <div className="flex items-center gap-2 text-xs">
@@ -513,16 +608,33 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
       {/* Generate Modal */}
       {showGenerateModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-md w-full shadow-2xl">
-            <h3 className="text-lg font-bold text-slate-900 mb-1">Generate Redistribution Recommendation</h3>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="generate-redistribution-title"
+            className="bg-white border border-slate-200 rounded-2xl p-6 max-w-md w-full shadow-2xl"
+          >
+            <h3 id="generate-redistribution-title" className="text-lg font-bold text-slate-900 mb-1">
+              {generateMode === 'plan'
+                ? 'Generate Donor Plan'
+                : 'Generate Redistribution Recommendation'}
+            </h3>
             <p className="text-xs text-slate-500 mb-4">
-              Select destination shortage facility and medicine to generate a surplus recommendation.
+              {generateMode === 'plan'
+                ? 'Select a destination shortage and medicine to plan up to three nearest feasible donors.'
+                : 'Select destination shortage facility and medicine to generate a single-donor surplus recommendation.'}
             </p>
 
             <form onSubmit={handleGenerate} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Destination Facility</label>
+                <label
+                  htmlFor="generate-destination"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Destination Facility
+                </label>
                 <select
+                  id="generate-destination"
                   required
                   value={genDestId}
                   onChange={(e) => setGenDestId(e.target.value)}
@@ -536,8 +648,14 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Medicine</label>
+                <label
+                  htmlFor="generate-medicine"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Medicine
+                </label>
                 <select
+                  id="generate-medicine"
                   required
                   value={genMedId}
                   onChange={(e) => setGenMedId(e.target.value)}
@@ -551,8 +669,14 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Planning Horizon (Days)</label>
+                <label
+                  htmlFor="generate-horizon"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Planning Horizon (Days)
+                </label>
                 <input
+                  id="generate-horizon"
                   type="number"
                   min={1}
                   max={90}
@@ -576,7 +700,11 @@ export const RedistributionPage: React.FC<RedistributionPageProps> = ({ onNaviga
                   disabled={actionLoading}
                   className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold disabled:opacity-50"
                 >
-                  {actionLoading ? 'Generating...' : 'Generate Recommendation'}
+                  {actionLoading
+                    ? 'Generating...'
+                    : generateMode === 'plan'
+                      ? 'Generate Donor Plan'
+                      : 'Generate Recommendation'}
                 </button>
               </div>
             </form>

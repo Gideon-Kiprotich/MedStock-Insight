@@ -22,6 +22,7 @@ import type {
   Medicine,
   OrderSuggestion,
   PurchaseOrder,
+  RedistributionPlan,
   RedistributionRecommendation,
   RedistributionTransfer,
   RefreshJob,
@@ -364,6 +365,17 @@ export const api = {
     forecast_run_id?: string;
   }) =>
     request<RedistributionRecommendation>('/redistributions/recommendations/generate', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  generateDonorPlan: (data: {
+    destination_facility_id: string;
+    medicine_id: string;
+    planning_horizon_days?: number;
+    forecast_run_id?: string;
+  }) =>
+    request<RedistributionPlan>('/redistributions/recommendations/generate-plan', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
