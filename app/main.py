@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import (
+    alerts,
     audit,
     auth,
     batches,
@@ -45,6 +46,7 @@ app.include_router(batches.router, prefix="/api/v1")
 app.include_router(models.router, prefix="/api/v1")
 app.include_router(forecasts.router, prefix="/api/v1")
 app.include_router(risk.router, prefix="/api/v1")
+app.include_router(alerts.router, prefix="/api/v1")
 app.include_router(redistributions.router, prefix="/api/v1")
 app.include_router(transfers.router, prefix="/api/v1")
 app.include_router(purchase_orders.router, prefix="/api/v1")

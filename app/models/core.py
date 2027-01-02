@@ -18,6 +18,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     func,
     text,
@@ -27,6 +28,27 @@ from sqlalchemy import Uuid as UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+
+class UTCDateTime(TypeDecorator):
+    """Store UTC timestamps and return timezone-aware values on SQLite."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value: datetime | None, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class RoleCode(str, enum.Enum):
@@ -88,6 +110,25 @@ class RedistributionTransferStatus(str, enum.Enum):
     IN_TRANSIT = "IN_TRANSIT"
     COMPLETED = "COMPLETED"
     CANCELLED = "CANCELLED"
+
+
+class AlertType(str, enum.Enum):
+    STOCKOUT_RISK = "STOCKOUT_RISK"
+    EXPIRY = "EXPIRY"
+    ORDER_OVERDUE = "ORDER_OVERDUE"
+
+
+class AlertSeverity(str, enum.Enum):
+    CRITICAL = "CRITICAL"
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+
+
+class AlertStatus(str, enum.Enum):
+    OPEN = "OPEN"
+    ACKNOWLEDGED = "ACKNOWLEDGED"
+    RESOLVED = "RESOLVED"
 
 
 class User(Base):
@@ -615,6 +656,106 @@ class RedistributionTransfer(Base):
     medicine: Mapped[Medicine] = relationship()
     batch: Mapped[Batch | None] = relationship()
     recommendation: Mapped[RedistributionRecommendation] = relationship()
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+    __table_args__ = (
+        Index(
+            "uq_alerts_unresolved_subject",
+            "alert_type",
+            "subject_key",
+            unique=True,
+            sqlite_where=text("status <> 'RESOLVED'"),
+            postgresql_where=text("status <> 'RESOLVED'"),
+        ),
+        Index("ix_alerts_facility_status", "facility_id", "status"),
+        Index("ix_alerts_type_status", "alert_type", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    alert_type: Mapped[AlertType] = mapped_column(
+        SAEnum(AlertType, name="alert_type", native_enum=False, validate_strings=True),
+        nullable=False,
+        index=True,
+    )
+    severity: Mapped[AlertSeverity] = mapped_column(
+        SAEnum(AlertSeverity, name="alert_severity", native_enum=False, validate_strings=True),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[AlertStatus] = mapped_column(
+        SAEnum(AlertStatus, name="alert_status", native_enum=False, validate_strings=True),
+        nullable=False,
+        default=AlertStatus.OPEN,
+        server_default="OPEN",
+        index=True,
+    )
+    facility_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("facilities.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    medicine_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("medicines.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("batches.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    purchase_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_orders.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    subject_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    reasons: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    acknowledged_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), server_default=func.now(), nullable=False, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    facility: Mapped[Facility] = relationship()
+    medicine: Mapped[Medicine | None] = relationship()
+    batch: Mapped[Batch | None] = relationship()
+    purchase_order: Mapped[PurchaseOrder | None] = relationship()
+    acknowledged_by_user: Mapped[User | None] = relationship(foreign_keys=[acknowledged_by])
+
+    @property
+    def facility_name(self) -> str:
+        return self.facility.name if self.facility is not None else ""
+
+    @property
+    def medicine_name(self) -> str | None:
+        if self.medicine is None:
+            return None
+        parts = [self.medicine.generic_name]
+        if self.medicine.strength:
+            parts.append(self.medicine.strength)
+        if self.medicine.dosage_form:
+            parts.append(self.medicine.dosage_form)
+        return " ".join(parts)
+
+    @property
+    def batch_number(self) -> str | None:
+        return self.batch.batch_number if self.batch is not None else None
+
+    @property
+    def expiry_date(self) -> date | None:
+        return self.batch.expiry_date if self.batch is not None else None
+
+    @property
+    def purchase_order_reference(self) -> str | None:
+        return self.purchase_order.reference_number if self.purchase_order is not None else None
+
+    @property
+    def acknowledged_by_name(self) -> str | None:
+        return self.acknowledged_by_user.full_name if self.acknowledged_by_user is not None else None
 
 
 class AuditLog(Base):

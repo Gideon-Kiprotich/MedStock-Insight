@@ -12,6 +12,7 @@ import {
   Package,
   RefreshCw,
   Building2,
+  Bell,
 } from 'lucide-react';
 
 interface DashboardPageProps {
@@ -219,7 +220,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <button
           type="button"
           onClick={() => onNavigate('batches')}
@@ -251,6 +252,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               {summary.expiring_soon_batches_count ?? 0}
             </span>
             <span className="text-xs text-slate-500">Expiring within 90 days</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('alerts')}
+          className="p-5 rounded-xl bg-white border border-indigo-200/40 hover:border-indigo-600/50 cursor-pointer transition-all shadow-lg text-left"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Open alerts</span>
+            <Bell className="w-5 h-5 text-indigo-700" />
+          </div>
+          <div className="mt-3 flex items-baseline gap-2">
+            <span className="text-3xl font-extrabold text-indigo-700">
+              {summary.open_alerts_count ?? 0}
+            </span>
+            <span className="text-xs text-slate-500">Unresolved operational alerts</span>
           </div>
         </button>
       </div>
