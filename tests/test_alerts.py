@@ -473,6 +473,43 @@ def test_order_overdue_alert_thresholds_and_open_statuses(env):
     ) for row in rows)
 
 
+def test_order_overdue_alert_carries_ordered_medicine_and_medicine_filter(env):
+    client = env["client"]
+    today = env["today"]
+    order = _add_order(
+        env,
+        medicine=env["medicine_b"],
+        expected=today - timedelta(days=1),
+    )
+
+    response = client.get(
+        "/api/v1/alerts", params={"type": "ORDER_OVERDUE"}, headers=_headers(env["manager"])
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()["data"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["purchase_order_id"] == str(order.id)
+    assert row["medicine_id"] == str(env["medicine_b"].id)
+    assert row["medicine_name"] == "Amoxicillin 250 mg Capsule"
+
+    filtered = client.get(
+        "/api/v1/alerts",
+        params={"type": "ORDER_OVERDUE", "medicine_id": str(env["medicine_b"].id)},
+        headers=_headers(env["manager"]),
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert {item["id"] for item in filtered.json()["data"]} == {row["id"]}
+
+    other_medicine = client.get(
+        "/api/v1/alerts",
+        params={"type": "ORDER_OVERDUE", "medicine_id": str(env["medicine_a"].id)},
+        headers=_headers(env["manager"]),
+    )
+    assert other_medicine.status_code == 200, other_medicine.text
+    assert other_medicine.json()["data"] == []
+
+
 def test_date_sync_is_idempotent_and_database_prevents_duplicate_unresolved(env):
     client = env["client"]
     today = env["today"]
@@ -711,23 +748,83 @@ def test_officer_scoping_for_list_open_count_and_acknowledge(env):
     assert no_facility.status_code == 403
 
 
-def test_open_count_counts_acknowledged_alerts_until_resolved(env):
+def test_open_count_counts_only_open_alerts(env):
     client = env["client"]
     db = env["db"]
     today = env["today"]
     batch = _add_batch(env, number="COUNT-1", expiry=today - timedelta(days=1), quantity="5")
     client.get("/api/v1/alerts", headers=_headers(env["manager"]))
     alert = _alerts(db)[0]
+    before = client.get("/api/v1/alerts/open-count", headers=_headers(env["manager"]))
+    assert before.json()["count"] == 1
+    dashboard_before = client.get("/api/v1/dashboard", headers=_headers(env["manager"]))
+    assert dashboard_before.json()["summary"]["open_alerts_count"] == 1
     acked = client.post(
         f"/api/v1/alerts/{alert.id}/acknowledge", headers=_headers(env["officer_a"])
     )
     assert acked.status_code == 200
     count = client.get("/api/v1/alerts/open-count", headers=_headers(env["manager"]))
-    assert count.json()["count"] == 1
+    assert count.json()["count"] == 0
+    dashboard_after = client.get("/api/v1/dashboard", headers=_headers(env["manager"]))
+    assert dashboard_after.json()["summary"]["open_alerts_count"] == 0
     db.get(Batch, batch.id).quantity = Decimal("0")
     db.commit()
     resolved = client.get("/api/v1/alerts/open-count", headers=_headers(env["manager"]))
     assert resolved.json()["count"] == 0
+
+
+def test_open_count_counts_alert_reopened_by_severity_escalation(env):
+    client = env["client"]
+    db = env["db"]
+    today = env["today"]
+    fac = env["facility_a"]
+    med = env["medicine_a"]
+    run = env["run_a"]
+    _make_risk(
+        db,
+        fac,
+        med,
+        run,
+        level=RiskLevel.HIGH,
+        assessed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+        lead_time_days=5,
+        projected_breach_date=today + timedelta(days=30),
+    )
+    sync_risk_alert(db, fac.id, med.id, today=today)
+    db.commit()
+    alert = _alerts(db, alert_type=AlertType.STOCKOUT_RISK)[0]
+    acked = client.post(
+        f"/api/v1/alerts/{alert.id}/acknowledge", headers=_headers(env["officer_a"])
+    )
+    assert acked.status_code == 200
+    assert client.get(
+        "/api/v1/alerts/open-count", headers=_headers(env["manager"])
+    ).json()["count"] == 0
+    assert client.get(
+        "/api/v1/dashboard", headers=_headers(env["manager"])
+    ).json()["summary"]["open_alerts_count"] == 0
+
+    _make_risk(
+        db,
+        fac,
+        med,
+        run,
+        level=RiskLevel.CRITICAL,
+        assessed_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        lead_time_days=5,
+        projected_breach_date=today + timedelta(days=30),
+    )
+    sync_risk_alert(db, fac.id, med.id, today=today)
+    db.commit()
+    db.expire_all()
+    reopened = db.get(Alert, alert.id)
+    assert reopened.status == AlertStatus.OPEN
+    assert client.get(
+        "/api/v1/alerts/open-count", headers=_headers(env["manager"])
+    ).json()["count"] == 1
+    assert client.get(
+        "/api/v1/dashboard", headers=_headers(env["manager"])
+    ).json()["summary"]["open_alerts_count"] == 1
 
 
 def test_acknowledged_risk_alert_reopens_only_on_severity_rise_and_no_change_leaves_it(env):

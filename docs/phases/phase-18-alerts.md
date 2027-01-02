@@ -36,7 +36,9 @@ and filtering stockout-risk, expiry, and overdue-order conditions.
     `MEDIUM` (`BATCH_EXPIRING_SOON`).
   - `ORDER_OVERDUE` considers `CONFIRMED` and `PARTIALLY_RECEIVED` purchase
     orders whose expected delivery date is before today, and is always `HIGH`
-    (`ORDER_PAST_EXPECTED_DATE`).
+    (`ORDER_PAST_EXPECTED_DATE`). The alert carries the medicine of the ordered
+    item so the Alerts page displays it and the `medicine_id` list filter finds
+    it.
   - Existing unresolved alerts are updated in place when reasons or severity
     change, and left alone when unchanged. A severity increase reopens an
     `ACKNOWLEDGED` alert to `OPEN` and clears acknowledgement. A cleared
@@ -54,8 +56,9 @@ and filtering stockout-risk, expiry, and overdue-order conditions.
   - `GET /api/v1/alerts` with `type`, `severity`, `status`, `facility_id`,
     `medicine_id`, `page`, and `page_size` filters. Results sort by severity
     (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) and then newest first.
-  - `GET /api/v1/alerts/open-count` counting unresolved (`OPEN` plus
-    `ACKNOWLEDGED`) alerts, optionally scoped to a facility.
+  - `GET /api/v1/alerts/open-count` counting only `OPEN` alerts, optionally
+    scoped to a facility. Acknowledging lowers the count immediately, and an
+    alert reopened by severity escalation counts again.
   - `POST /api/v1/alerts/{alert_id}/acknowledge` moving `OPEN` to
     `ACKNOWLEDGED` with user/time and an `ALERT_ACKNOWLEDGED` audit event.
     Repeated acknowledgement is idempotent with no extra audit; resolved alerts
@@ -65,7 +68,8 @@ and filtering stockout-risk, expiry, and overdue-order conditions.
     and acknowledge-all, and single-alert acknowledgement of another facility
     returns HTTP 403.
   - All roles may read and acknowledge alerts.
-- Added `open_alerts_count` to the dashboard read model and summary schema.
+- Added `open_alerts_count` to the dashboard read model and summary schema,
+  using the same `OPEN`-only count as the open-count endpoint and sidebar badge.
 
 ### Frontend
 - Added alert types and API client methods (`getAlerts`, `getOpenAlertCount`,
@@ -76,7 +80,8 @@ and filtering stockout-risk, expiry, and overdue-order conditions.
   and related-page links to Stockout Risk, Batches, and Orders. Inventory
   Officers see only their own facility.
 - Added an Alerts item with an open-count badge to the sidebar, refreshed on
-  mount and after alert actions via the `alerts-updated` window event.
+  mount and immediately after alert actions via the `alerts-updated` window
+  event, so acknowledgement lowers the badge without a page reload.
 - Added an Open alerts card to the dashboard that navigates to the Alerts page,
   and wired the page into `App.tsx`.
 
@@ -90,6 +95,23 @@ tests were edited and alert behavior was not changed to fit a test:
 - The list/sorting test keeps expired batches as `HIGH`, adjusts the expected
   order and counts, and accounts for date sync recreating an `OPEN` alert for a
   still-active condition after manually resolving it.
+
+### Phase 18 fix: open-only counts and overdue-order medicine
+- Open count (`count_open_alerts`, `/api/v1/alerts/open-count`, dashboard
+  `open_alerts_count`, and the sidebar badge) now counts only `OPEN` alerts.
+  Acknowledged alerts no longer count, while an alert reopened by severity
+  escalation counts again. The sidebar badge refreshes immediately after
+  acknowledgement through the existing `alerts-updated` event.
+- `ORDER_OVERDUE` alerts now set `medicine_id` from the purchase order's ordered
+  item. The Alerts page shows that medicine name and the list API
+  `medicine_id` filter finds the alert. For a multi-item order the
+  deterministic first item by ID is used.
+- Updated the approved new test `test_open_count_counts_acknowledged_alerts_until_resolved`
+  to `test_open_count_counts_only_open_alerts`, asserting the count is zero
+  after acknowledgement for both open-count and dashboard responses.
+- Added backend tests for reopened-escalation counting and overdue-order
+  medicine/filter behavior, and a frontend test for immediate sidebar badge
+  lowering after acknowledgement.
 
 ## Files
 - `app/models/core.py`
@@ -119,7 +141,8 @@ New backend tests in `tests/test_alerts.py` cover:
 - `EXPIRY` severity for expired and expiring-within-30-days batches, ignoring
   zero-quantity batches
 - `ORDER_OVERDUE` for confirmed and partially received orders past expected
-  date, ignoring draft/received/cancelled and not-yet-due orders
+  date, ignoring draft/received/cancelled and not-yet-due orders, carrying the
+  ordered medicine and matching the `medicine_id` filter
 - Risk sync on single risk generation and refresh-all, including never failing
   the assessment save when alert sync raises
 - Date sync idempotency and database rejection of duplicate unresolved alerts
@@ -129,6 +152,9 @@ New backend tests in `tests/test_alerts.py` cover:
   acknowledgement with filters, and Inventory Officer facility scoping
 - List filters, pagination, severity-then-newest sorting, and open-count
   behavior
+- Open count counting only `OPEN` alerts, excluding acknowledged alerts, and
+  including an alert reopened by severity escalation, for both open-count and
+  dashboard responses
 - Migration upgrade/downgrade on SQLite and no backfill
 - Dashboard open-alert count
 
@@ -136,10 +162,12 @@ New backend tests in `tests/test_alerts.py` cover:
 creating no duplicate alerts.
 
 New frontend tests in `frontend/src/test/alerts.test.tsx` cover:
-- Alert reasons, statuses, related links, and filter request parameters
+- Alert reasons, statuses, related links, ordered medicine display, and filter
+  request parameters
 - Single and bulk acknowledgement
 - Inventory Officer facility scoping
-- Sidebar Alerts navigation and open-count badge
+- Sidebar Alerts navigation and open-count badge, including immediate lowering
+  after acknowledgement without a page reload
 - Dashboard open-alert count card and navigation
 
 Failing-first before implementation:
@@ -156,18 +184,39 @@ Error: Failed to resolve import "../pages/AlertsPage" from "src/test/alerts.test
 Does the file exist?
 ```
 
+Failing-first for the Phase 18 fix:
+```text
+FAILED tests/test_alerts.py::test_order_overdue_alert_carries_ordered_medicine_and_medicine_filter
+    assert row["medicine_id"] == str(env["medicine_b"].id)
+E   AssertionError: assert None == '<medicine-b-uuid>'
+
+FAILED tests/test_alerts.py::test_open_count_counts_only_open_alerts
+    assert count.json()["count"] == 0
+E   assert 1 == 0
+
+FAILED tests/test_alerts.py::test_open_count_counts_alert_reopened_by_severity_escalation
+    assert client.get("/api/v1/alerts/open-count", ...).json()["count"] == 0
+E   assert 1 == 0
+
+3 failed, 16 deselected
+```
+
+The new frontend immediate-badge test passed before the fix because the
+`alerts-updated` refresh wiring already existed; the backend count rule was the
+defect it exercises.
+
 Test counts after implementation:
-- New Phase 18 backend tests: **17 passed** in `tests/test_alerts.py` and
-  **1 passed** in `tests/test_alerts_postgres.py` (**18 new tests**).
-- Full backend suite with `MEDSTOCK_POSTGRES_TEST_URL`: **270 passed**
+- New Phase 18 backend tests: **19 passed** in `tests/test_alerts.py` and
+  **1 passed** in `tests/test_alerts_postgres.py` (**20 new tests**).
+- Full backend suite with `MEDSTOCK_POSTGRES_TEST_URL`: **272 passed**
   (252 before this phase).
-- New frontend tests: **5 passed** in `src/test/alerts.test.tsx`.
-- Full frontend suite: **95 passed** across 17 files (90 across 16 before this
+- New frontend tests: **6 passed** in `src/test/alerts.test.tsx`.
+- Full frontend suite: **96 passed** across 17 files (90 across 16 before this
   phase).
 
 ## Verification Results
 - `MEDSTOCK_POSTGRES_TEST_URL` pointed at disposable local
-  `phase11_alerts_tests`: `uv run --env-file .env pytest -q`: **270 passed**
+  `phase11_alerts_fix`: `uv run --env-file .env pytest -q`: **272 passed**
   (1 existing Starlette/httpx deprecation warning).
 - `uv run ruff check .`: **All checks passed!**
 - PostgreSQL migration on disposable `phase11_alerts_migration`:
@@ -178,7 +227,7 @@ Test counts after implementation:
 - SQLite migration upgrade/downgrade is covered in the backend suite.
 - `npm --prefix frontend run lint`: passed (existing warnings plus the new
   `AlertsPage` set-state-in-effect warning).
-- `npm --prefix frontend test`: **95 passed** across 17 files.
+- `npm --prefix frontend test`: **96 passed** across 17 files.
 - `npm --prefix frontend run build`: passed (existing large-chunk warning).
 
 ### Alert severity assignment
@@ -202,7 +251,7 @@ over all eligible pairs:
 status=completed total=248 succeeded=248 failed=0
 ```
 
-After date-alert synchronization, unresolved alert counts by type and severity:
+After date-alert synchronization, open alert counts by type and severity:
 
 | Alert type | CRITICAL | HIGH | MEDIUM | LOW | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -218,16 +267,22 @@ for that as-of date.
 ## Known Limitations
 - Date alerts have no scheduler; they synchronize when alerts list/open-count/
   acknowledge-all or dashboard endpoints are requested.
-- `STOCKOUT_RISK` order-by timing is evaluated when a risk assessment is saved.
-  A date crossing the order-by threshold without a new assessment does not
-  create or update the alert until the next risk generation/refresh.
+- An order-by date that comes within 3 days only raises an alert after a new
+  risk assessment. `STOCKOUT_RISK` order-by timing is evaluated when a risk
+  assessment is saved; a date crossing the order-by threshold without a new
+  assessment does not create or update the alert until the next risk
+  generation/refresh.
 - There is no manual resolve endpoint, alert assignment, mute/snooze, or
   notification delivery. Alerts resolve automatically only when their
   condition clears.
-- `ACKNOWLEDGED` alerts remain unresolved and therefore still count in the
-  sidebar badge, open-count endpoint, and dashboard card.
+- Only `OPEN` alerts count in the sidebar badge, open-count endpoint, and
+  dashboard card. Acknowledged alerts remain visible in the alerts list but do
+  not count unless a severity escalation reopens them.
+- For multi-item purchase orders, the order-level `ORDER_OVERDUE` alert carries
+  the deterministic first ordered item's medicine because the alert model has
+  a single `medicine_id`.
 - The migration does not backfill alerts for conditions that existed before
   this phase; alerts are created on subsequent sync/risk saves.
 - Frontend updates are request-driven rather than real-time; the sidebar badge
-  refreshes on mount and after alert actions through the `alerts-updated`
-  event.
+  refreshes on mount and immediately after alert actions through the
+  `alerts-updated` event.

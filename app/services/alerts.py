@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.core import (
     Alert,
@@ -285,18 +285,22 @@ def _date_desired_alerts(db: Session, today: date) -> dict[tuple[AlertType, str]
         )
 
     orders = db.scalars(
-        select(PurchaseOrder).where(
+        select(PurchaseOrder)
+        .options(selectinload(PurchaseOrder.items))
+        .where(
             PurchaseOrder.status.in_(OPEN_ORDER_STATUSES),
             PurchaseOrder.expected_delivery_date < today,
         )
     ).all()
     for order in orders:
         subject_key = str(order.id)
+        ordered_items = sorted(order.items, key=lambda item: str(item.id))
         desired[(AlertType.ORDER_OVERDUE, subject_key)] = _DesiredAlert(
             alert_type=AlertType.ORDER_OVERDUE,
             subject_key=subject_key,
             severity=AlertSeverity.HIGH,
             facility_id=order.facility_id,
+            medicine_id=ordered_items[0].medicine_id if ordered_items else None,
             purchase_order_id=order.id,
             reasons=(
                 _reason(
@@ -368,10 +372,10 @@ def count_open_alerts(
     *,
     sync: bool = True,
 ) -> int:
-    """Count unresolved (OPEN or ACKNOWLEDGED) alerts, optionally scoped to a facility."""
+    """Count OPEN alerts, optionally scoped to a facility."""
     if sync:
         sync_date_alerts(db, today=today, commit=True)
-    filters = [Alert.status != AlertStatus.RESOLVED]
+    filters = [Alert.status == AlertStatus.OPEN]
     if facility_id is not None:
         filters.append(Alert.facility_id == facility_id)
     return int(db.scalar(select(func.count()).select_from(Alert).where(*filters)) or 0)

@@ -177,6 +177,7 @@ describe('Alerts page', () => {
     const orderRow = screen.getByText(/Purchase order PO-001/).closest('tr');
     expect(within(orderRow!).getByRole('link', { name: /View Orders/i })).toHaveAttribute('href', '#orders');
     expect(within(orderRow!).getByText(/Acknowledged by Test User/)).toBeInTheDocument();
+    expect(within(orderRow!).getByText('Paracetamol 500 mg Tablet')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Type filter'), { target: { value: 'EXPIRY' } });
     fireEvent.change(screen.getByLabelText('Severity filter'), { target: { value: 'HIGH' } });
@@ -241,6 +242,24 @@ describe('Alerts navigation and dashboard count', () => {
     expect(button).toBeInTheDocument();
     fireEvent.click(button);
     expect(onTabChange).toHaveBeenCalledWith('alerts');
+  });
+
+  it('lowers the sidebar open-count badge immediately after acknowledging an alert', async () => {
+    vi.mocked(api.getOpenAlertCount)
+      .mockResolvedValueOnce({ count: 2 } as never)
+      .mockResolvedValue({ count: 1 } as never);
+    render(
+      <>
+        <Sidebar currentTab="alerts" onTabChange={vi.fn()} />
+        <AlertsPage />
+      </>,
+    );
+    const alertsButton = screen.getByRole('button', { name: 'Alerts' });
+    await waitFor(() => expect(within(alertsButton).getByText('2')).toBeInTheDocument());
+    const row = (await screen.findByText('B-1')).closest('tr');
+    fireEvent.click(within(row!).getByRole('button', { name: 'Acknowledge' }));
+    await waitFor(() => expect(api.acknowledgeAlert).toHaveBeenCalledWith('alert-1'));
+    await waitFor(() => expect(within(alertsButton).getByText('1')).toBeInTheDocument());
   });
 
   it('shows the open alert count on the dashboard and navigates to alerts', async () => {
