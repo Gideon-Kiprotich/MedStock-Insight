@@ -18,11 +18,14 @@ from app.schemas.redistributions import (
     RedistributionCandidateResponse,
     RedistributionDecisionRequest,
     RedistributionGenerateRequest,
+    RedistributionPlanRequest,
+    RedistributionPlanResponse,
     RedistributionRecommendationResponse,
 )
 from app.services.access import ensure_facility_participation, facility_participation_filter
 from app.services.redistribution import (
     decide_recommendation,
+    generate_donor_plan,
     generate_recommendation,
     get_shortage_candidates,
     get_surplus_candidates,
@@ -47,6 +50,48 @@ def create_recommendation(
         destination_forecast_run_id=payload.forecast_run_id,
     )
     return RedistributionRecommendationResponse.model_validate(recommendation)
+
+
+@router.post(
+    "/recommendations/generate-plan",
+    response_model=RedistributionPlanResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_donor_plan(
+    payload: RedistributionPlanRequest,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[
+        User,
+        Depends(
+            require_roles(
+                RoleCode.ADMINISTRATOR,
+                RoleCode.SUPPLY_CHAIN_MANAGER,
+            )
+        ),
+    ],
+) -> RedistributionPlanResponse:
+    plan = generate_donor_plan(
+        db=db,
+        destination_facility_id=payload.destination_facility_id,
+        medicine_id=payload.medicine_id,
+        planning_horizon_days=payload.planning_horizon_days,
+        created_by=current_user.id,
+        destination_forecast_run_id=payload.forecast_run_id,
+    )
+    return RedistributionPlanResponse(
+        destination_facility_id=plan.destination_facility_id,
+        medicine_id=plan.medicine_id,
+        planning_horizon_days=plan.planning_horizon_days,
+        destination_shortage_units=plan.destination_shortage_units,
+        covered_quantity=plan.covered_quantity,
+        uncovered_shortage=plan.uncovered_shortage,
+        shortage_left_uncovered=plan.shortage_left_uncovered,
+        calculation_version=plan.calculation_version,
+        recommendations=[
+            RedistributionRecommendationResponse.model_validate(item)
+            for item in plan.recommendations
+        ],
+    )
 
 
 @router.get("/recommendations", response_model=CollectionResponse[RedistributionRecommendationResponse])

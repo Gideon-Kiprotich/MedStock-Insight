@@ -16,6 +16,13 @@ class RedistributionGenerateRequest(BaseModel):
     forecast_run_id: UUID | None = None
 
 
+class RedistributionPlanRequest(BaseModel):
+    destination_facility_id: UUID
+    medicine_id: UUID
+    planning_horizon_days: int = Field(default=14, ge=1, le=90)
+    forecast_run_id: UUID | None = None
+
+
 class RedistributionDecisionRequest(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
 
@@ -59,6 +66,18 @@ class RedistributionRecommendationResponse(ORMModel):
     review_note: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class RedistributionPlanResponse(BaseModel):
+    destination_facility_id: UUID
+    medicine_id: UUID
+    planning_horizon_days: int
+    destination_shortage_units: Decimal
+    covered_quantity: Decimal
+    uncovered_shortage: Decimal
+    shortage_left_uncovered: Decimal
+    calculation_version: str
+    recommendations: list[RedistributionRecommendationResponse]
 
 
 class RedistributionCandidateResponse(BaseModel):
