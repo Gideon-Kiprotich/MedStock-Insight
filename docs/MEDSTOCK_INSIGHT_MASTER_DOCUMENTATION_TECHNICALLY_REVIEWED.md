@@ -1,3 +1,5 @@
+> **Superseded:** This November 2026 document has been superseded by [MASTER_DOCUMENTATION.md](MASTER_DOCUMENTATION.md).
+
 # MedStock Insight — Master Technical Documentation
 
 - **Formal academic project title (approved proposal):** *A Machine Learning-Based Decision Support System for Medicine Stockout Prediction and Inter-Facility Redistribution in the Kenyan Health-Supply-Chain Context*

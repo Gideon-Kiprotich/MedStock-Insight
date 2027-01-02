@@ -6,7 +6,7 @@
 - **Operational Software Name:** MedStock Insight (`v0.1.0`)
 - **Documentation Date:** 2027-01-02
 - **Repository Branch / Baseline:** `docs/final-update` branched from `main` at commit `d47d107` (*Merge phase 20 donor choice*)
-- **Academic Baseline:** [Medicine_Stockout_Prediction_Final_Year_Project_Proposal.docx](file:///var/www/html/medstock-insight/docs/reference/Medicine_Stockout_Prediction_Final_Year_Project_Proposal.docx) (September 2026). The proposal title, main objective, seven specific objectives, and six research questions are preserved verbatim.
+- **Academic Baseline:** [Medicine_Stockout_Prediction_Final_Year_Project_Proposal.docx](reference/Medicine_Stockout_Prediction_Final_Year_Project_Proposal.docx) (September 2026). The proposal title, main objective, seven specific objectives, and six research questions are preserved verbatim.
 - **Supersedes:** Earlier November 2026 drafts in `docs/reference/` (`MEDSTOCK_INSIGHT_MASTER_DOCUMENTATION.md`) and `docs/` (`MEDSTOCK_INSIGHT_MASTER_DOCUMENTATION_FINAL.md`, `MEDSTOCK_INSIGHT_MASTER_DOCUMENTATION_TECHNICALLY_REVIEWED.md`, `MEDSTOCK_INSIGHT_TECHNICAL_ACCURACY_REVIEW.md`).
 - **Evidence Policy:** Every architectural fact, constant, endpoint, table, migration, and status in this document is taken from the live codebase, Alembic migrations, automated tests, `docs/phases/`, `docs/evaluation/`, and Git history. Evaluation numbers come exclusively from `docs/evaluation/` and describe **synthetic demonstration data**.
 
@@ -65,14 +65,14 @@ Status definitions used strictly below:
 
 ### 3.3 Research Questions 1–6 (Approved Proposal §9, unchanged)
 
-| RQ | Approved Research Question | Status | Primary Evidence | Summary |
-| --- | --- | --- | --- | --- |
-| RQ1 | Which inventory, consumption, and supply-chain variables are useful for forecasting medicine demand and identifying potential stockout conditions? | **partial** | `app/services/forecasting.py`, `app/services/risk.py`, `scripts/data_quality_report.py` | Model uses lag 1/7, rolling 7/28-day means, weekday, stockout-censored demand reconstruction, safety stock, lead time, usable stock, POs, and open transfers. No empirical feature-importance study on real facility data was performed. |
-| RQ2 | How accurately can selected statistical and machine-learning methods forecast daily medicine consumption at facility level? | **implemented** | `app/services/analytics.py`, `app/services/evaluation_report.py`, `docs/evaluation/results.md` §5 | Measured on synthetic 14-day holdout (248 series, 3,471 observations): `RANDOM_FOREST` outperforms `MA7` on point forecast error (MAE 1.9627 vs 2.8807; WAPE 26.00% vs 38.16%). |
-| RQ3 | How effectively can forecast demand, current stock, replenishment lead time, safety stock, and incoming stock be combined to identify the timing and magnitude of potential stockouts? | **implemented** | `app/services/risk.py`, `app/services/backtest.py`, `docs/evaluation/results.md` §§1–3 | Deterministic day-by-day trajectory computes breach date, stockout date, shortage below safety stock, `order_by_date`, and `order_too_late`. Backtest reports timing MAE (~0.72–0.78 days) and shortage error (~0.124–0.163) on synthetic data. |
-| RQ4 | How can projected shortages and multi-facility surplus be combined to produce feasible inter-facility redistribution recommendations? | **implemented** | `app/services/redistribution.py`, `app/services/geo.py`, `docs/evaluation/donor-choice.md` | Single-donor (`redistribution-1.2`) and multi-donor plan (`redistribution-1.3`) algorithms enforce safety stock, open commitments, usable stock, expiry-first order, distance, and 3-day donor margin. Simulated coverage ranges from 0.842 to 0.887 across policies. |
-| RQ5 | How effectively can predictive information and redistribution recommendations be presented through a decision-support interface to authorized users? | **partial** | `frontend/src/pages/*`, `frontend/src/components/common/DataBadge.tsx`, `frontend/src/utils/access.ts`, `frontend/src/test/*` | Role-scoped dashboards, badges, explanations, alerts, donor-plan comparisons, ordering, and batch screens are implemented and unit-tested. No formal human user study or usability trial was conducted. |
-| RQ6 | How does the proposed predictive approach compare with conventional demand-forecasting and reorder-point baselines on unseen temporal data? | **implemented** | `app/services/backtest.py`, `docs/evaluation/results.md`, `docs/evaluation/donor-choice.md` | Direct temporal comparison against `ROP` and `MA7`: `RANDOM_FOREST` wins on 14-day demand MAE/RMSE/WAPE, whereas `ROP` achieves higher warning recall and redistribution coverage than both `MA7` and `RANDOM_FOREST` in the synthetic backtest. |
+| RQ | Approved Research Question | Status | Evidence & Missing Gap |
+| --- | --- | --- | --- |
+| RQ1 | Which inventory, consumption, and supply-chain variables are useful for forecasting medicine demand and identifying potential stockout conditions? | **partly answered** | `app/services/forecasting.py` and `app/services/risk.py` incorporate lag 1/7, rolling 7/28-day means, weekday, stockout-censored demand reconstruction, safety stock, lead time, usable stock, POs, and open transfers; still missing is an empirical feature-importance study on real facility operational data. |
+| RQ2 | How accurately can selected statistical and machine-learning methods forecast daily medicine consumption at facility level? | **answered** | On the synthetic 14-day holdout in `evaluation/results.md` §5 (248 series, 3,471 observations), `RANDOM_FOREST` outperforms `MA7` (MAE 1.9627 vs 2.8807; RMSE 3.5335 vs 4.5399; WAPE 26.00% vs 38.16%); still missing is validation on real-world facility demand data. |
+| RQ3 | How effectively can forecast demand, current stock, replenishment lead time, safety stock, and incoming stock be combined to identify the timing and magnitude of potential stockouts? | **answered** | `app/services/risk.py` and `evaluation/results.md` §§1–3 show the deterministic day-by-day trajectory achieves days-to-breach MAE of 0.722–0.775 days and shortage error of 0.124–0.163 on synthetic backtests; still missing is evaluation with live deliveries, transfers, and variable lead times included in the backtest. |
+| RQ4 | How can projected shortages and multi-facility surplus be combined to produce feasible inter-facility redistribution recommendations? | **answered** | `app/services/redistribution.py`, `app/services/geo.py`, and `evaluation/donor-choice.md` demonstrate single-donor and multi-donor (max 3, expiry-first, haversine distance, 3-day donor margin) feasible allocations covering 0.842–0.887 of simulated shortage; still missing is batch-expiry simulation in the evaluation, road distance/transport cost, and mathematical optimization. |
+| RQ5 | How effectively can predictive information and redistribution recommendations be presented through a decision-support interface to authorized users? | **partly answered** | `frontend/src/pages/` and `frontend/src/test/` implement and unit-test role-scoped dashboards, `CONFIRMED`/`DERIVED`/`PREDICTED`/`RECOMMENDED` badges, explanations, alerts, ordering, batches, and donor-plan views; still missing is a formal human user study or usability trial with healthcare staff. |
+| RQ6 | How does the proposed predictive approach compare with conventional demand-forecasting and reorder-point baselines on unseen temporal data? | **answered** | `app/services/backtest.py` and `evaluation/results.md` compare `ROP`, `MA7`, and `RANDOM_FOREST` directly on unseen chronological windows, showing `RANDOM_FOREST` wins on 14-day point forecast error while `ROP` achieves higher warning recall (0.974–0.976) and redistribution coverage (0.859–0.882); still missing is confirmation of this trade-off on real Kenyan facility data. |
 
 ### 3.4 Functional Requirements FR1–FR17 (Approved Proposal §12.1)
 
@@ -98,7 +98,7 @@ Status definitions used strictly below:
 
 **Traceability tally:**
 - Objectives (7): **5 implemented, 2 partial, 0 not implemented**
-- Research Questions (6): **4 implemented, 2 partial, 0 not implemented**
+- Research Questions (6): **4 answered, 2 partly answered** (`RQ1`, `RQ5`)
 - Functional Requirements (17): **14 implemented, 2 partial (`FR2`, `FR3`), 1 not implemented (`FR7`)**
 
 ---
@@ -182,28 +182,28 @@ MedStock Insight uses PostgreSQL (Docker Compose binds `127.0.0.1:15431`) with S
 | Domain | Table | Cols | Role & Key Constraints |
 | --- | --- | ---: | --- |
 | Identity & Governance | `roles` | 4 | Role catalog (`ADMINISTRATOR`, `SUPPLY_CHAIN_MANAGER`, `INVENTORY_OFFICER`) |
-| | `users` | 12 | Authenticated users, Argon2 `password_hash`, `role_id`, optional `facility_id`, `is_active`, `is_demo_user` |
-| | `system_settings` | 5 | Fixed-ID singleton (`8a767f26-9c2f-4f56-9c43-1a2d4b8d9e10`): `forecast_default_horizon_days` (7/14/30), `reporting_default_days` (7/30/90), `updated_by` |
-| | `audit_logs` | 9 | Append-oriented audit log (`user_id`, `action`, `entity_type`, `entity_id`, `previous_state`, `new_state`, `timestamp`) |
-| Reference Catalog | `facilities` | 35 | KMHFR reference metadata, coordinates (lat/lon for haversine distance), `transfer_eligible`, `is_active`, provenance fields |
-| | `medicines` | 21 | KEML 2023 formulation/strength, category, level of use, AWaRe (where verified), `is_active`, provenance fields |
-| | `facility_medicine_policies` | 8 | Per facility-medicine `safety_stock`, `reorder_point`, `target_stock`, `lead_time_days` |
-| Inventory & Batches | `inventory_balances` | 5 | Maintained current-state stock per `(facility_id, medicine_id)` |
+| | `users` | 12 | Authenticated users, Argon2 `password_hash`, `role_id`, optional `facility_id`, `title`, `is_active`, `is_demo_user`, `last_login_at` |
+| | `system_settings` | 5 | Fixed-ID singleton (`8a767f26-9c2f-4f56-9c43-1a2d4b8d9e10`): `forecast_default_horizon_days` (`IN (7, 14, 30)`), `reporting_default_days` (`IN (7, 30, 90)`), `updated_by`, `updated_at` |
+| | `audit_logs` | 9 | Append-oriented audit log (`user_id`, `action`, `entity_type`, `entity_id`, `previous_state`, `new_state`, `details`, `timestamp`) |
+| Reference Catalog | `facilities` | 35 | KMHFR reference metadata, `latitude`/`longitude` (for haversine distance), `transfer_eligible`, `is_active`, provenance fields |
+| | `medicines` | 21 | KEML 2023 formulation/strength, `category`, `level_of_use`, `aware_classification` (where verified), `is_active`, provenance fields |
+| | `facility_medicine_policies` | 8 | Per facility-medicine `safety_stock`, `reorder_point`, `lead_time_days` |
+| Inventory & Batches | `inventory_balances` | 5 | Maintained current-state stock (`quantity_on_hand`) per unique `(facility_id, medicine_id)` |
 | | `inventory_transactions` | 10 | **Authoritative immutable movement ledger** (`RECEIPT`, `CONSUMPTION`, `ADJUSTMENT_IN`, `ADJUSTMENT_OUT`, `TRANSFER_IN`, `TRANSFER_OUT`), `reference_number`, `transaction_date` |
 | | `batches` | 8 | Facility-medicine batch records with `batch_number`, `expiry_date`, `quantity` |
-| | `batch_movements` | 5 | Signed batch-quantity delta linked to `inventory_transactions` and `batches` (nonzero check constraint) |
-| Ordering | `purchase_orders` | 13 | Orders (`CONFIRMED`, `PARTIALLY_RECEIVED`, `RECEIVED`, `CANCELLED`), `supplier_name`, `order_date`, `expected_delivery_date`, `closed_at` |
+| | `batch_movements` | 5 | Signed batch-quantity delta (`quantity <> 0` check) linked to `transaction_id` (`inventory_transactions`) and `batch_id` (`batches`) |
+| Ordering | `purchase_orders` | 13 | Orders (`DRAFT`, `CONFIRMED`, `PARTIALLY_RECEIVED`, `RECEIVED`, `CANCELLED`), `supplier_name`, `order_date`, `expected_delivery_date`, `closed_at`, supplier provenance fields |
 | | `purchase_order_items` | 5 | Ordered medicine items with `quantity_ordered`, `quantity_received` |
-| | `purchase_order_receipts` | 9 | Individual delivery receipts with `quantity > 0` check and unique `client_request_key` for idempotency |
-| Forecasting | `ml_model_versions` | 9 | Registered models (`MOVING_AVERAGE_7D`, `RANDOM_FOREST`), hyperparameters, metrics, `is_active` |
-| | `forecast_runs` | 14 | Per-run metadata: `model_version_id`, `forecast_start_date`, `horizon_days`, `mae`, `stockout_days_corrected`, `status` |
+| | `purchase_order_receipts` | 9 | Individual delivery receipts with `quantity > 0` check, `received_date`, `received_by`, `inventory_transaction_id`, unique `client_request_key` for idempotency |
+| Forecasting | `ml_model_versions` | 9 | Registered models (`MOVING_AVERAGE_7D`, `RANDOM_FOREST`), `hyperparameters`, `evaluation_metrics`, `is_active` |
+| | `forecast_runs` | 14 | Per-run metadata: `model_version_id`, `forecast_start_date`, `horizon_days`, `training_start_date`, `training_end_date`, `data_points_used`, `mae`, `stockout_days_corrected`, `status` |
 | | `forecast_points` | 6 | Daily predictions (`target_date`, `predicted_demand`, `lower_bound`, `upper_bound`) |
-| | `refresh_jobs` | 12 | Bulk refresh tracking (`running`, `completed`, `failed`), partial unique index `uq_refresh_jobs_running` (`WHERE status = 'running'`) |
-| Risk & Alerts | `risk_assessments` | 21 | Snapshot of `inventory_on_hand`, `expired_quantity`, `incoming_stock_quantity`, `transfer_in_quantity`, `transfer_out_quantity`, `lead_time_days`, `days_to_breach`, `projected_breach_date`, `projected_stockout_date`, `projected_shortage_units`, `risk_level` |
-| | `alerts` | 15 | Unified alerts (`STOCKOUT_RISK`, `EXPIRY`, `ORDER_OVERDUE`), severity, status, JSON `reasons`, `subject_key`, partial unique index `uq_alerts_unresolved_subject` on `(alert_type, subject_key) WHERE status <> 'RESOLVED'` |
-| Redistribution & Transfers | `redistribution_recommendations` | 24 | Human-reviewed proposed transfers (`PENDING_REVIEW`, `APPROVED`, `REJECTED`, `EXPIRED`), `source/destination` snapshots, `constraint_results`, `expires_at` |
-| | `redistribution_transfers` | 19 | Execution state (`APPROVED`, `IN_TRANSIT`, `COMPLETED`, `CANCELLED`), optional `batch_id`, ledger tx links, `dispatched_at`, `completed_at`, `cancelled_at` |
-| Analytics | `analytical_experiments` | 8 | Saved `SCENARIO` and network forecast-evaluation snapshots (`kind`, `version`, `parameters`, `context`, `result`) |
+| | `refresh_jobs` | 12 | Bulk refresh tracking (`running`, `completed`, `failed`, non-native enum `refresh_job_status`), `model`, `horizon`, `total`, `succeeded`, `failed`, `failure_reasons`, partial unique index `uq_refresh_jobs_running` (`WHERE status = 'running'`) |
+| Risk & Alerts | `risk_assessments` | 21 | Snapshot of `inventory_on_hand`, `expired_quantity`, `safety_stock`, `reorder_point`, `incoming_stock_quantity`, `transfer_in_quantity`, `transfer_out_quantity`, `lead_time_days`, `days_to_breach`, `projected_breach_date`, `projected_stockout_date`, `projected_shortage_units`, `risk_level`, `calculation_version` |
+| | `alerts` | 15 | Unified alerts (`STOCKOUT_RISK`, `EXPIRY`, `ORDER_OVERDUE`), `severity`, `status`, JSON `reasons`, `subject_key`, partial unique index `uq_alerts_unresolved_subject` on `(alert_type, subject_key) WHERE status <> 'RESOLVED'` |
+| Redistribution & Transfers | `redistribution_recommendations` | 24 | Human-reviewed proposed transfers (`PENDING_REVIEW`, `APPROVED`, `REJECTED`, `EXPIRED`, `CANCELLED`), `source`/`destination` snapshots, `constraint_results`, `expires_at` |
+| | `redistribution_transfers` | 19 | Execution state (`APPROVED`, `IN_TRANSIT`, `COMPLETED`, `CANCELLED`), optional `batch_id`, `approved_at`, `dispatched_at`, `received_at`, `cancelled_at` (linked to `inventory_transactions` via `reference_number`: `TRANSFER-OUT-{id}` / `TRANSFER-IN-{id}`) |
+| Analytics | `analytical_experiments` | 8 | Saved `SCENARIO` and network forecast-evaluation snapshots (`id`, `kind`, `created_at`, `created_by`, `parameters`, `context`, `result`, `fingerprint`) |
 
 *Note:* The `data_import_jobs` and `data_import_errors` tables listed as optional in early design notes are **not** present in the schema.
 
@@ -211,23 +211,23 @@ MedStock Insight uses PostgreSQL (Docker Compose binds `127.0.0.1:15431`) with S
 
 All applied historical migrations are immutable. `alembic/env.py` reads `app.core.config.get_settings()`, and `app/db/migrations.py` provides a PostgreSQL enum guard for historical migrations.
 
-| # | File | Revision | Down Revision | Summary |
+| # | File | Revision | Down Revision | Verified Changes (from migration source) |
 | ---: | --- | --- | --- | --- |
-| 1 | `20260922_initial_schema.py` | `initial_20260922` | `None` | Roles, users, facilities, medicines, policies, batches, balances, transactions, POs & PO items |
-| 2 | `20260922_add_forecasting_tables.py` | `20260922_forecasting` | `initial_20260922` | `ml_model_versions`, `forecast_runs`, `forecast_points` |
-| 3 | `20260922_add_risk_engine.py` | `20260922_risk` | `20260922_forecasting` | `risk_assessments` |
-| 4 | `20260922_add_redistribution.py` | `20260922_redistribution` | `20260922_risk` | `redistribution_recommendations` |
-| 5 | `20260923_add_transfers_and_audit.py` | `20260923_transfers_audit` | `20260922_redistribution` | `redistribution_transfers`, `audit_logs` |
-| 6 | `20260930_kenya_reference.py` | `20260930_kenya_reference` | `20260923_transfers_audit` | KMHFR/KEML metadata & provenance columns on facilities and medicines |
-| 7 | `20261002_analytical_experiments.py` | `20261002_analytics` | `20260930_kenya_reference` | `analytical_experiments` |
-| 8 | `20261102_system_settings.py` | `20261102_settings` | `20261002_analytics` | `system_settings` |
-| 9 | `20261228_lead_time.py` | `20261228_lead_time` | `20261102_settings` | Nullable `risk_assessments.lead_time_days` |
-| 10 | `20261228_stockout_demand.py` | `20261228_stockout_demand` | `20261228_lead_time` | Nullable `forecast_runs.stockout_days_corrected` |
-| 11 | `20261228_open_transfers.py` | `20261228_open_transfers` | `20261228_stockout_demand` | Nullable `risk_assessments.transfer_in_quantity`, `transfer_out_quantity` |
-| 12 | `20261231_refresh_jobs.py` | `20261231_refresh_jobs` | `20261228_open_transfers` | `refresh_jobs` + `uq_refresh_jobs_running` partial unique index |
-| 13 | `20270101_order_receiving.py` | `20270101_order_receiving` | `20261231_refresh_jobs` | `purchase_orders.order_date`, `closed_at`, `purchase_order_receipts` |
-| 14 | `20270102_batches.py` | `20270102_batches` | `20270101_order_receiving` | `batch_movements`, `risk_assessments.expired_quantity`, earliest-expiry trim of historical over-allocated batches |
-| 15 | `20270103_alerts.py` | `20270103_alerts` | `20270102_batches` | `alerts` + `uq_alerts_unresolved_subject` partial unique index (no backfill) |
+| 1 | `20260922_initial_schema.py` | `initial_20260922` | `None` | Creates PostgreSQL enums `role_code` and `inventory_transaction_type`; creates `roles`, `facilities`, `medicines`, `users`, `facility_medicine_policies`, `inventory_balances`, and `inventory_transactions` with FKs, unique constraints, and indexes |
+| 2 | `20260922_add_forecasting_tables.py` | `20260922_forecasting` | `initial_20260922` | Creates enums `forecast_model_code` and `forecast_run_status`; creates `ml_model_versions`, `forecast_runs`, and `forecast_points` (unique `(forecast_run_id, target_date)`) |
+| 3 | `20260922_add_risk_engine.py` | `20260922_risk` | `20260922_forecasting` | Creates enums `purchase_order_status` (`DRAFT`, `CONFIRMED`, `PARTIALLY_RECEIVED`, `RECEIVED`, `CANCELLED`) and `risk_level`; creates `purchase_orders`, `purchase_order_items` (unique `(purchase_order_id, medicine_id)`), and `risk_assessments` |
+| 4 | `20260922_add_redistribution.py` | `20260922_redistribution` | `20260922_risk` | Creates enum `redistribution_recommendation_status` (`PENDING_REVIEW`, `APPROVED`, `REJECTED`, `EXPIRED`, `CANCELLED`); adds unique constraint `uq_inventory_balance_facility_medicine` on `inventory_balances`; creates `redistribution_recommendations` |
+| 5 | `20260923_add_transfers_and_audit.py` | `20260923_transfers_audit` | `20260922_redistribution` | Creates `batches` (unique `(facility_id, medicine_id, batch_number)`), enum `redistribution_transfer_status`, `redistribution_transfers`, and `audit_logs` |
+| 6 | `20260930_kenya_reference.py` | `20260930_kenya_reference` | `20260923_transfers_audit` | Adds 27 nullable KMHFR/provenance columns + `transfer_eligible` (default `true`) + unique index `uq_facilities_kmhfr_code` on `facilities`; 12 nullable KEML/provenance columns on `medicines`; 3 nullable supplier provenance columns on `purchase_orders`; `title`, `facility_id` (FK to `facilities`), `last_login_at`, and `is_demo_user` (default `false`) on `users` |
+| 7 | `20261002_analytical_experiments.py` | `20261002_analytics` | `20260930_kenya_reference` | On SQLite only, validates existing UUID columns are stored as text and converts them to `sa.Uuid()`; creates `analytical_experiments` and index `ix_analytical_experiments_kind` |
+| 8 | `20261102_system_settings.py` | `20261102_settings` | `20261002_analytics` | Creates `system_settings` with check constraints `forecast_default_horizon_days IN (7, 14, 30)` and `reporting_default_days IN (7, 30, 90)`; inserts singleton row `8a767f26-9c2f-4f56-9c43-1a2d4b8d9e10` |
+| 9 | `20261228_lead_time.py` | `20261228_lead_time` | `20261102_settings` | Adds nullable integer `risk_assessments.lead_time_days` |
+| 10 | `20261228_stockout_demand.py` | `20261228_stockout_demand` | `20261228_lead_time` | Adds nullable integer `forecast_runs.stockout_days_corrected` |
+| 11 | `20261228_open_transfers.py` | `20261228_open_transfers` | `20261228_stockout_demand` | Adds nullable numeric `risk_assessments.transfer_in_quantity` and `risk_assessments.transfer_out_quantity` |
+| 12 | `20261231_refresh_jobs.py` | `20261231_refresh_jobs` | `20261228_open_transfers` | Creates `refresh_jobs` (non-native enum `refresh_job_status` with check constraint), `ix_refresh_jobs_started_by`, and partial unique index `uq_refresh_jobs_running` (`WHERE status = 'running'`) |
+| 13 | `20270101_order_receiving.py` | `20270101_order_receiving` | `20261231_refresh_jobs` | Adds nullable `purchase_orders.order_date` and `purchase_orders.closed_at`; creates `purchase_order_receipts` (`quantity > 0` check, unique `client_request_key`, 3 indexes) |
+| 14 | `20270102_batches.py` | `20270102_batches` | `20270101_order_receiving` | Creates `batch_movements` (`quantity <> 0` check, 2 indexes); adds `risk_assessments.expired_quantity` (default `0.00`); trims historical over-allocated `batches` earliest-expiry first |
+| 15 | `20270103_alerts.py` | `20270103_alerts` | `20270102_batches` | Creates `alerts` (non-native enums `alert_type`, `alert_severity`, `alert_status`), 11 indexes, and partial unique index `uq_alerts_unresolved_subject` (`WHERE status <> 'RESOLVED'`); no backfill |
 
 ---
 
@@ -393,11 +393,11 @@ A partial unique index `uq_alerts_unresolved_subject` enforces at most one unres
 
 - **Suggested order quantity:** Uses `REVIEW_PERIOD_DAYS = 14`, so `planning_horizon = lead_time_days + 14`. Uses `usable_forecast_points` (extending short forecasts by `avg_daily_demand × P`), `usable_stock` as on-hand, open PO remaining quantities, incoming open transfers, and reserved outgoing transfers. Rounds **up** (`ROUND_CEILING`) to whole units, floored at `0`. Missing/stale forecasts return HTTP `422` (the UI still allows manual entry).
 - **Order lifecycle:**
-  - `POST /purchase-orders` (`ADMIN`/`SCM`) creates a single-medicine `CONFIRMED` order (`order_date = today`, expected date defaults to `today + lead_time_days`).
-  - `POST /purchase-orders/{id}/expected-date` updates expected delivery date on open (`CONFIRMED`/`PARTIALLY_RECEIVED`) orders.
-  - `POST /purchase-orders/{id}/receive` (`ADMIN`/`SCM` or assigned facility `OFF`) locks the PO row, checks unique `client_request_key` for idempotency, validates quantity `<= remaining` and date within `[order_date, today]`, optionally validates/merges batch number & expiry date, and atomically writes `RECEIPT` ledger tx, balance, batch, batch movement, `purchase_order_receipts` row, `quantity_received`, status (`PARTIALLY_RECEIVED`/`RECEIVED`), and audit event.
-  - `POST /purchase-orders/{id}/cancel` allowed only when nothing has been received.
-  - `POST /purchase-orders/{id}/close-short` transitions `PARTIALLY_RECEIVED` -> `RECEIVED` setting `closed_at` while preserving ordered and received quantities.
+  - `POST /api/v1/purchase-orders` (`ADMIN`/`SCM`) creates a single-medicine `CONFIRMED` order (`order_date = today`, expected date defaults to `today + lead_time_days`).
+  - `POST /api/v1/purchase-orders/{purchase_order_id}/expected-date` updates expected delivery date on open (`CONFIRMED`/`PARTIALLY_RECEIVED`) orders.
+  - `POST /api/v1/purchase-orders/{purchase_order_id}/receive` (`ADMIN`/`SCM` or assigned facility `OFF`) locks the PO row, checks unique `client_request_key` for idempotency, validates quantity `<= remaining` and date within `[order_date, today]`, optionally validates/merges batch number & expiry date, and atomically writes `RECEIPT` ledger tx, balance, batch, batch movement, `purchase_order_receipts` row, `quantity_received`, status (`PARTIALLY_RECEIVED`/`RECEIVED`), and audit event.
+  - `POST /api/v1/purchase-orders/{purchase_order_id}/cancel` allowed only when nothing has been received.
+  - `POST /api/v1/purchase-orders/{purchase_order_id}/close-short` transitions `PARTIALLY_RECEIVED` -> `RECEIVED` setting `closed_at` while preserving ordered and received quantities.
 - **Supplier performance:** Aggregates `RECEIVED` orders per supplier (fill rate `received / ordered`, mean days from order date to final receipt, on-time share); reports `"n/a"` when data is absent. Display-only — does not feed back into risk or forecasting.
 
 ### 10.2 Batches, FEFO & Expiry (`app/services/batches.py`, `app/services/inventory.py`, Phase 17)
@@ -437,8 +437,8 @@ Both single-donor (`redistribution-1.2`) and multi-donor plan (`redistribution-1
 
 ### 11.3 Human Review & Recommendation Expiry
 
-- `POST /redistributions/recommendations/{id}/approve` (`ADMIN`/`SCM`) revalidates pending status, expiry (`DEFAULT_EXPIRY_HOURS = 24`), policy, and donor usable stock against safety stock, and extends `expires_at` by 24 hours on approval (Phase 06).
-- `POST /redistributions/recommendations/{id}/reject` records human rejection with audit trail.
+- `POST /api/v1/redistributions/recommendations/{recommendation_id}/approve` (`ADMIN`/`SCM`) revalidates pending status, expiry (`DEFAULT_EXPIRY_HOURS = 24`), policy, and donor usable stock against safety stock, and extends `expires_at` by 24 hours on approval (Phase 06).
+- `POST /api/v1/redistributions/recommendations/{recommendation_id}/reject` records human rejection with audit trail.
 - Note: approval rechecks **donor** current usable stock against safety stock, not recipient shortage with a fresh forecast.
 
 ### 11.4 Transfer Execution & Concurrency (`app/services/transfer.py`)
@@ -447,7 +447,7 @@ State machine: **`APPROVED -> IN_TRANSIT -> COMPLETED`**, or **`APPROVED -> CANC
 
 - **Create (`ADMIN`/`SCM`):** requires `APPROVED`, unexpired recommendation with no existing active/completed transfer; checks usable source stock; does **not** mutate inventory.
 - **Dispatch (`ADMIN`/`SCM`):** locks transfer and source balance (`with_for_update()`), validates state, usable stock, source safety stock, and batch expiry (does **not** block on recommendation expiry after approval — Phase 06); writes source `TRANSFER_OUT` ledger tx, negative `batch_movements`, reduces balance, sets `IN_TRANSIT` & `dispatched_at`, writes audit. Idempotent if already `IN_TRANSIT`.
-- **Complete (`ADMIN`/`SCM`, or `OFF` assigned to destination):** checks destination scope, preserves/merges batch numbers & expiry dates from dispatch movements (409 rollback on destination expiry conflict), writes destination `TRANSFER_IN` ledger tx, positive `batch_movements`, increases balance, sets `COMPLETED` & `completed_at`, writes audit. Idempotent if already `COMPLETED`.
+- **Complete (`ADMIN`/`SCM`, or `OFF` assigned to destination):** checks destination scope, preserves/merges batch numbers & expiry dates from dispatch movements (409 rollback on destination expiry conflict), writes destination `TRANSFER_IN` ledger tx (`reference_number = "TRANSFER-IN-{transfer.id}"`), positive `batch_movements`, increases balance, sets `COMPLETED` & `received_at`, writes audit. Idempotent if already `COMPLETED`.
 - **Cancel (`ADMIN`/`SCM`):** allowed only while `APPROVED`; sets `CANCELLED` & `cancelled_at`.
 
 ---
@@ -456,7 +456,7 @@ State machine: **`APPROVED -> IN_TRANSIT -> COMPLETED`**, or **`APPROVED -> CANC
 
 ### 12.1 Scenario Analysis & Decision Analytics (`app/services/experiments.py`, `app/services/analytics.py`)
 
-- **What-if Scenarios (`POST /scenarios`, `GET /scenarios/{id}`):** read-only snapshots stored in `analytical_experiments`. Version is `scenario-1.3` (`SUPPORTED_VERSIONS = {"scenario-1.1", "scenario-1.2", "scenario-1.3"}`). Captures usable stock (Phase 17), purchase orders, and open transfers (Phase 12). Purchase-order delay simulations shift PO arrival dates only, leaving transfer schedules intact. Historical `scenario-1.1` and `scenario-1.2` snapshots replay unchanged from stored context.
+- **What-if Scenarios (`POST /api/v1/scenarios`, `GET /api/v1/scenarios/{scenario_id}`):** read-only snapshots stored in `analytical_experiments`. Version is `scenario-1.3` (`SUPPORTED_VERSIONS = {"scenario-1.1", "scenario-1.2", "scenario-1.3"}`). Captures usable stock (Phase 17), purchase orders, and open transfers (Phase 12). Purchase-order delay simulations shift PO arrival dates only, leaving transfer schedules intact. Historical `scenario-1.1` and `scenario-1.2` snapshots replay unchanged from stored context.
 - **Network Forecast Evaluation (`POST /forecast-evaluation/experiments`, `GET /forecast-evaluation/aggregate`):** `ADMIN`/`SCM` only. Evaluates `MOVING_AVERAGE_7D` vs `RANDOM_FOREST` across eligible series on the fixed final 14-day holdout using stockout-corrected demand (`evaluation-1.1` context with censored flags).
 - **Decision Analytics (`GET /decision-analytics`):** `ADMIN`/`SCM` only. Summarizes operational risk, recommendations, transfers, and experiment history.
 
@@ -491,19 +491,20 @@ Executed once on branch `docs/final-update` (commit baseline `d47d107`) using th
 
 | Suite | Command | Date / Time | Result | Notes |
 | --- | --- | --- | --- | --- |
-| Backend tests | `.venv/bin/pytest -q` | `2027-01-02T18:33:47+03:00` | **289 passed, 10 skipped, 1 warning** (`116.54s`) | 10 skipped tests require disposable `MEDSTOCK_POSTGRES_TEST_URL`; 1 warning is `StarletteDeprecationWarning` (`httpx` vs `httpx2`) |
+| Backend tests (SQLite) | `.venv/bin/pytest -q` | `2027-01-02T18:33:47+03:00` | **289 passed, 10 skipped, 1 warning** (`116.54s`) | 10 skipped tests require disposable `MEDSTOCK_POSTGRES_TEST_URL`; 1 warning is `StarletteDeprecationWarning` (`httpx` vs `httpx2`) |
+| Backend tests (with PostgreSQL) | Run separately during review (`MEDSTOCK_POSTGRES_TEST_URL`) | `2027-01-02` | **299 passed** (all 10 PostgreSQL tests passed) | Reported from separate review run on 2 January 2027 against disposable PostgreSQL |
 | Backend lint | `.venv/bin/ruff check .` | `2027-01-02` | **All checks passed!** | 0 errors |
 | Frontend tests | `npm --prefix frontend test` (`vitest run`) | `2027-01-02` | **18 passed / 18 files, 97 tests passed** (`33.21s`) | Node `v24.14.0`, Vitest `v5.1.2` |
 | Frontend lint | `npm --prefix frontend run lint` (`oxlint`) | `2027-01-02` | **0 errors, 25 warnings** (`139ms`) | Pre-existing React Compiler/hook warnings (`set-state-in-effect`, etc.) |
 | Frontend build | `npm --prefix frontend run build` (`tsc -b && vite build`) | `2027-01-02` | **Succeeded** (`2.66s`) | Existing Vite chunk-size warning (`index-B2X3d4R-.js` = `867.10 kB`) |
 
-*Could not verify in this documentation pass:* The 10 PostgreSQL-only concurrency tests (`MEDSTOCK_POSTGRES_TEST_URL`), live PostgreSQL migration revision on the developer's database, browser visual walkthrough/screenshots, and real-world facility data validity.
+*Could not verify in this documentation pass:* Live PostgreSQL migration revision on the developer's main database, browser visual walkthrough/screenshots, and real-world facility data validity.
 
 ---
 
 ## 14. Empirical Evaluation Results (**Synthetic Data Only**)
 
-> **IMPORTANT — Synthetic Data Notice:** Every figure in this section is reproduced verbatim from [docs/evaluation/results.md](file:///var/www/html/medstock-insight/docs/evaluation/results.md) (2026-12-30) and [docs/evaluation/donor-choice.md](file:///var/www/html/medstock-insight/docs/evaluation/donor-choice.md) (2027-01-02). Facilities and medicines are KMHFR/KEML reference rows; **all inventory, orders, transfers, consumption history, and results are synthetic demonstration data** seeded with `--as-of 2026-12-30` (consumption window `2024-12-31` to `2026-12-30`, 248 series). These figures are **not** evidence of real-world facility demand, clinical performance, or national impact. Methods, thresholds, and seeds were not tuned to improve results.
+> **IMPORTANT — Synthetic Data Notice:** Every figure in this section is reproduced verbatim from [docs/evaluation/results.md](evaluation/results.md) (2026-12-30) and [docs/evaluation/donor-choice.md](evaluation/donor-choice.md) (2027-01-02). Facilities and medicines are KMHFR/KEML reference rows; **all inventory, orders, transfers, consumption history, and results are synthetic demonstration data** seeded with `--as-of 2026-12-30` (consumption window `2024-12-31` to `2026-12-30`, 248 series). These figures are **not** evidence of real-world facility demand, clinical performance, or national impact. Methods, thresholds, and seeds were not tuned to improve results.
 
 ### 14.1 Backtest Runs (`docs/evaluation/results.md`)
 
@@ -626,7 +627,7 @@ Prioritized enhancements identified from the proposal and code gaps:
 2. **Validated Historical Data Import (`FR7`):** Implement `data_import_jobs` and `data_import_errors` tables plus CSV/Excel upload, schema validation, dry-run preview, duplicate detection, and transactional ingestion into `inventory_transactions` and `batches`.
 3. **Facility Stock Requests / Requisitions:** Add a formal pull-based requisition workflow allowing Inventory Officers to submit medicine stock requests to managers or partner facilities, linking requests to redistribution recommendations or purchase orders.
 4. **Physical Stock Count Check / Cycle Counting:** Implement stocktake/reconciliation sessions comparing physical counted quantities (by batch) against system `inventory_balances`, flagging variances and generating approved `ADJUSTMENT_IN`/`ADJUSTMENT_OUT` entries with mandatory audit reasons.
-5. **Policy, Facility, Medicine & User Administration CRUD:** Add edit/deactivate endpoints and UI for facilities, medicines, `facility_medicine_policies` (`safety_stock`, `lead_time_days`, `reorder_point`, `target_stock`), and user account lifecycle management (password reset, creation, deactivation).
+5. **Policy, Facility, Medicine & User Administration CRUD:** Add edit/deactivate endpoints and UI for facilities, medicines, `facility_medicine_policies` (`safety_stock`, `lead_time_days`, `reorder_point`), and user account lifecycle management (password reset, creation, deactivation).
 6. **In-Horizon Expiry Projection & Shelf-Life Checking:** Subtract batches expiring within the forecast window from projected trajectories and verify remaining shelf life exceeds transit + consumption time before recommending transfers.
 7. **Scheduled Alert Sync & Multi-Channel Notifications:** Move `sync_date_alerts` and time-crossing `ORDER_BY_WITHIN_3_DAYS` checks to a scheduled job and add optional email/SMS alerts.
 8. **Transport-Aware Redistribution & Multi-Item POs:** Replace straight-line haversine distance with road distance/travel time and cost constraints; evaluate alternative donor margin values and true optimization (MILP); support multi-item purchase orders and link historical supplier delays into risk/lead-time modelling.

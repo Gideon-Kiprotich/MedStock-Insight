@@ -1,3 +1,5 @@
+> **Superseded:** This November 2026 review has been superseded by [MASTER_DOCUMENTATION.md](MASTER_DOCUMENTATION.md).
+
 # MedStock Insight — Independent Technical Accuracy Review
 
 **Review date:** 2 November 2026
