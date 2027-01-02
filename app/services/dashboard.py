@@ -25,6 +25,7 @@ from app.schemas.dashboard import (
     DashboardSummary,
     DashboardTransferItem,
 )
+from app.services.alerts import count_open_alerts
 from app.services.batches import count_batches_by_expiry
 
 
@@ -342,6 +343,7 @@ def get_dashboard_read_model(
         expiring_within_days=90,
         today=date.today(),
     )
+    open_alerts_count = count_open_alerts(db, facility_id=facility_id, today=date.today())
 
     summary = DashboardSummary(
         facilities_count=facilities_count,
@@ -356,6 +358,7 @@ def get_dashboard_read_model(
         in_transit_transfer_count=in_transit_count,
         expired_batches_count=expired_batches_count,
         expiring_soon_batches_count=expiring_soon_batches_count,
+        open_alerts_count=open_alerts_count,
         inventory_health=DashboardInventoryHealth(
             healthy_count=healthy_health,
             at_risk_count=at_risk_health,

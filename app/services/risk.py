@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -25,7 +26,10 @@ from app.models.core import (
     RiskAssessment,
     RiskLevel,
 )
+from app.services import alerts
 from app.services.batches import expired_batch_quantity
+
+logger = logging.getLogger(__name__)
 
 CALCULATION_VERSION = "1.3"
 TRANSFER_TRANSIT_DAYS = 2
@@ -341,6 +345,15 @@ def generate_risk_assessment(
     )
     db.add(assessment)
     db.flush()
+    try:
+        with db.begin_nested():
+            alerts.sync_risk_alert(db, facility_id, medicine_id, today=today)
+    except Exception:
+        logger.exception(
+            "Failed to synchronize stockout risk alert for facility %s medicine %s",
+            facility_id,
+            medicine_id,
+        )
     if commit:
         db.commit()
         db.refresh(assessment)

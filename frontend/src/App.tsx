@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { MedicinesPage } from './pages/MedicinesPage';
 import { MedicineDetailPage } from './pages/MedicineDetailPage';
 import { StockoutRiskPage } from './pages/StockoutRiskPage';
+import { AlertsPage } from './pages/AlertsPage';
 import { RedistributionPage } from './pages/RedistributionPage';
 import { TransferTrackingPage } from './pages/TransferTrackingPage';
 import { OrdersPage, type OrderPrefill } from './pages/OrdersPage';
@@ -112,6 +113,8 @@ const MainApp: React.FC = () => {
           {effectiveTab === 'scenario' && <ScenarioAnalysisPage />}
 
           {effectiveTab === 'risk' && <StockoutRiskPage onCreateOrder={handleCreateOrderFromRisk} />}
+
+          {effectiveTab === 'alerts' && <AlertsPage onNavigate={handleNavigate} />}
 
           {effectiveTab === 'orders' && (
             <OrdersPage

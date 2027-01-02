@@ -1,5 +1,8 @@
 import type { ScenarioParameters, ScenarioResult, AggregateEvaluation, DecisionAnalytics } from '../types/analytics';
 import type {
+  Alert,
+  AlertAcknowledgeAllResponse,
+  AlertOpenCount,
   AuditLog,
   Batch,
   CollectionResponse,
@@ -525,6 +528,52 @@ export const api = {
       page += 1;
     } while (page <= totalPages);
     return Array.from(names).sort((a, b) => a.localeCompare(b));
+  },
+
+  // Alerts
+  getAlerts: (params?: {
+    type?: string;
+    severity?: string;
+    status?: string;
+    facility_id?: string;
+    medicine_id?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    });
+    return request<CollectionResponse<Alert>>(`/alerts?${query.toString()}`);
+  },
+
+  getOpenAlertCount: (facilityId?: string) => {
+    const query = new URLSearchParams();
+    if (facilityId) query.append('facility_id', facilityId);
+    const suffix = query.toString() ? `?${query.toString()}` : '';
+    return request<AlertOpenCount>(`/alerts/open-count${suffix}`);
+  },
+
+  acknowledgeAlert: (id: string) =>
+    request<Alert>(`/alerts/${id}/acknowledge`, {
+      method: 'POST',
+    }),
+
+  acknowledgeAllAlerts: (params?: {
+    type?: string;
+    severity?: string;
+    status?: string;
+    facility_id?: string;
+    medicine_id?: string;
+  }) => {
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    });
+    const suffix = query.toString() ? `?${query.toString()}` : '';
+    return request<AlertAcknowledgeAllResponse>(`/alerts/acknowledge-all${suffix}`, {
+      method: 'POST',
+    });
   },
 
   // Audit Logs

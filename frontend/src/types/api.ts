@@ -461,6 +461,47 @@ export interface SupplierPerformanceRow {
   completed_by_expected_date_share: NumericValue;
 }
 
+export type AlertType = 'STOCKOUT_RISK' | 'EXPIRY' | 'ORDER_OVERDUE';
+export type AlertSeverity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+export type AlertStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+
+export interface AlertReason {
+  code: string;
+  message: string;
+}
+
+export interface Alert {
+  id: string;
+  alert_type: AlertType;
+  severity: AlertSeverity;
+  status: AlertStatus;
+  facility_id: string;
+  facility_name: string;
+  medicine_id?: string | null;
+  medicine_name?: string | null;
+  batch_id?: string | null;
+  batch_number?: string | null;
+  expiry_date?: string | null;
+  purchase_order_id?: string | null;
+  purchase_order_reference?: string | null;
+  subject_key: string;
+  reasons: AlertReason[];
+  acknowledged_by?: string | null;
+  acknowledged_by_name?: string | null;
+  acknowledged_at?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AlertOpenCount {
+  count: number;
+}
+
+export interface AlertAcknowledgeAllResponse {
+  acknowledged_count: number;
+}
+
 export interface AuditLog {
   id: string;
   user_id?: string;
@@ -486,6 +527,7 @@ export interface DashboardSummary {
   in_transit_transfer_count: number;
   expired_batches_count?: number;
   expiring_soon_batches_count?: number;
+  open_alerts_count?: number;
   inventory_health: {
     healthy_count: number;
     at_risk_count: number;

@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { canViewPage } from '../../utils/access';
+import { api } from '../../api/client';
 import {
   LayoutDashboard,
   Package,
   Pill,
   TrendingUp,
   AlertTriangle,
+  Bell,
   ArrowRightLeft,
   Truck,
   ClipboardList,
@@ -26,6 +28,27 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => {
   const { user } = useAuth();
   const role = user?.role.code;
+  const [openAlertCount, setOpenAlertCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadOpenCount = () => {
+      if (typeof api.getOpenAlertCount !== 'function') return;
+      api
+        .getOpenAlertCount()
+        .then((res) => {
+          if (!cancelled) setOpenAlertCount(res?.count ?? 0);
+        })
+        .catch(() => undefined);
+    };
+    loadOpenCount();
+    window.addEventListener('alerts-updated', loadOpenCount);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('alerts-updated', loadOpenCount);
+    };
+  }, [user?.id, user?.facility_id]);
+
   const primaryNav = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'inventory', label: 'Inventory Balances', icon: Package },
@@ -34,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
     { id: 'forecasts', label: 'Demand Forecasts', icon: TrendingUp },
     { id: 'scenario', label: 'Scenario Analysis', icon: Activity },
     { id: 'risk', label: 'Stockout Risk', icon: AlertTriangle },
+    { id: 'alerts', label: 'Alerts', icon: Bell },
     { id: 'redistribution', label: 'Redistribution Queue', icon: ArrowRightLeft },
     { id: 'transfers', label: 'Transfer Tracking', icon: Truck },
     { id: 'orders', label: 'Orders', icon: ClipboardList },
@@ -74,6 +98,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
                 >
                   <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
                   <span>{item.label}</span>
+                  {item.id === 'alerts' && openAlertCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      title={`${openAlertCount} open alerts`}
+                      className="ml-auto min-w-5 rounded-full bg-red-600 px-1.5 py-0.5 text-center text-[10px] font-bold text-white"
+                    >
+                      {openAlertCount}
+                    </span>
+                  )}
                 </button>
               );
             })}

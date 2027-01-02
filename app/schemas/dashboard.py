@@ -31,6 +31,7 @@ class DashboardSummary(BaseModel):
     in_transit_transfer_count: int = Field(default=0, ge=0)
     expired_batches_count: int = Field(default=0, ge=0)
     expiring_soon_batches_count: int = Field(default=0, ge=0)
+    open_alerts_count: int = Field(default=0, ge=0)
     inventory_health: DashboardInventoryHealth
     data_timestamp: datetime
 
